@@ -1,0 +1,234 @@
+use pulldown_cmark::{Event::*, Options, Parser, Tag::*, TagEnd as EndTag};
+use ratatui::prelude::*;
+pub type Row = Line<'static>;
+pub struct InlineImage {
+    pub span: usize,
+    pub source: String,
+    pub alt: String,
+}
+pub enum Block {
+    Mixed(Row, Vec<InlineImage>),
+    Code {
+        language: Option<String>,
+        lines: Vec<Row>,
+    },
+    Heading(u8, Row),
+    Image(String, String),
+    Text(Row),
+    Rule,
+    Table(Vec<Vec<Row>>),
+}
+pub fn clean(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).collect()
+}
+pub fn parse(src: &str) -> Vec<Block> {
+    let mut out = vec![];
+    let mut line = Row::default();
+    let mut table: Vec<Vec<Row>> = vec![];
+    let mut lists: Vec<Option<u64>> = vec![];
+    let mut destination = String::new();
+    let mut quote = 0;
+    let mut images = vec![];
+    let mut style = Style::default();
+    let mut stack = vec![];
+    let flush = |out: &mut Vec<Block>, l: &mut Row, images: &mut Vec<InlineImage>| {
+        if !images.is_empty() {
+            out.push(Block::Mixed(std::mem::take(l), std::mem::take(images)));
+            return;
+        }
+        if !l.spans.is_empty() {
+            out.push(Block::Text(std::mem::take(l)))
+        }
+    };
+    let gap = |out: &mut Vec<Block>| {
+        if !out.is_empty() && !matches!(out.last(),Some(Block::Text(l)) if l.spans.is_empty()) {
+            out.push(Block::Text(Row::default()))
+        }
+    };
+    let mut events = Parser::new_ext(
+        src,
+        Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH,
+    )
+    .peekable();
+    let mut heading = 0;
+    let mut in_table = false;
+    let mut paragraph_start = false;
+    while let Some(e) = events.next() {
+        let first = std::mem::take(&mut paragraph_start);
+        match e {
+            Start(t) => {
+                stack.push(style);
+                match t {
+                    Paragraph => paragraph_start = stack.len() == 1,
+                    Heading { level, .. } => {
+                        heading = level as u8;
+                        flush(&mut out, &mut line, &mut images);
+                        gap(&mut out);
+                        style = style.cyan().bold();
+                        if level as usize > 2 {
+                            style = style.italic()
+                        } else if level as usize == 1 {
+                            style = style.underlined()
+                        }
+                    }
+                    Strong => style = style.bold(),
+                    Emphasis => style = style.italic(),
+                    Strikethrough => style = style.crossed_out(),
+                    Link { dest_url, .. } => {
+                        style = style.cyan().underlined();
+                        destination = clean(&dest_url);
+                    }
+                    Image { dest_url, .. } => {
+                        stack.pop();
+                        let mut alt = String::new();
+                        let mut depth = 1;
+                        for part in events.by_ref() {
+                            match part {
+                                Start(Image { .. }) => depth += 1,
+                                End(EndTag::Image) => {
+                                    depth -= 1;
+                                    if depth == 0 {
+                                        break;
+                                    }
+                                }
+                                Text(t) | Code(t) => alt.push_str(&clean(&t)),
+                                SoftBreak | HardBreak => alt.push(' '),
+                                _ => {}
+                            }
+                        }
+                        if first && matches!(events.peek(), Some(End(EndTag::Paragraph))) {
+                            out.push(Block::Image(dest_url.into_string(), alt))
+                        } else {
+                            if quote > 0 && line.spans.is_empty() {
+                                line.push_span("│ ".repeat(quote).dim())
+                            }
+                            if heading == 0 && !in_table {
+                                images.push(InlineImage {
+                                    span: line.spans.len(),
+                                    source: dest_url.into_string(),
+                                    alt: alt.clone(),
+                                });
+                            }
+                            line.push_span(format!("[image] {alt}").dim())
+                        }
+                    }
+                    Table(_) => in_table = true,
+                    BlockQuote(_) => {
+                        quote += 1;
+                        style = style.dim()
+                    }
+                    CodeBlock(kind) => {
+                        stack.pop();
+                        flush(&mut out, &mut line, &mut images);
+                        let language = match kind {
+                            pulldown_cmark::CodeBlockKind::Fenced(info) => info
+                                .split_whitespace()
+                                .next()
+                                .map(|name| clean(name).to_lowercase())
+                                .filter(|name| !name.is_empty()),
+                            _ => None,
+                        };
+                        let mut source = String::new();
+                        for event in events.by_ref() {
+                            match event {
+                                Text(t) => source.push_str(&t),
+                                End(EndTag::CodeBlock) => break,
+                                _ => {}
+                            }
+                        }
+                        let lines = crate::code::highlight(
+                            language.as_deref().unwrap_or_default(),
+                            &source.replace('\t', "    "),
+                        );
+                        out.push(Block::Code { language, lines });
+                        gap(&mut out);
+                    }
+                    List(n) => {
+                        flush(&mut out, &mut line, &mut images);
+                        lists.push(n)
+                    }
+                    Item => {
+                        flush(&mut out, &mut line, &mut images);
+                        line.push_span("  ".repeat(lists.len() - 1));
+                        line.push_span(if let Some(Some(n)) = lists.last_mut() {
+                            let s = format!("{n}. ");
+                            *n = n.saturating_add(1);
+                            s
+                        } else {
+                            "• ".into()
+                        })
+                    }
+                    TableHead | TableRow => table.push(vec![]),
+                    _ => {}
+                }
+            }
+            End(t) => {
+                style = stack.pop().unwrap();
+                match t {
+                    EndTag::Heading(_) => {
+                        out.push(Block::Heading(heading, std::mem::take(&mut line)));
+                        heading = 0;
+                        gap(&mut out)
+                    }
+                    EndTag::Link => {
+                        if !line
+                            .spans
+                            .last()
+                            .is_some_and(|span| span.content == destination)
+                        {
+                            line.push_span(format!(" ⟨{destination}⟩").dim());
+                        }
+                    }
+                    EndTag::TableCell => table.last_mut().unwrap().push(std::mem::take(&mut line)),
+                    EndTag::Table => {
+                        in_table = false;
+                        out.push(Block::Table(std::mem::take(&mut table)));
+                        gap(&mut out)
+                    }
+                    EndTag::Item => flush(&mut out, &mut line, &mut images),
+                    EndTag::List(_) => {
+                        lists.pop();
+                        if lists.is_empty() {
+                            gap(&mut out)
+                        }
+                    }
+                    EndTag::BlockQuote(_) => {
+                        quote -= 1;
+                        gap(&mut out)
+                    }
+                    EndTag::Paragraph | EndTag::CodeBlock | EndTag::HtmlBlock => {
+                        flush(&mut out, &mut line, &mut images);
+                        gap(&mut out)
+                    }
+                    _ => {}
+                }
+            }
+            Text(s) | Html(s) | InlineHtml(s) => {
+                for part in s.split_inclusive('\n') {
+                    if line.spans.is_empty() && quote > 0 {
+                        line.push_span("│ ".repeat(quote).dim())
+                    }
+
+                    line.push_span(Span::styled(clean(&part.replace('\t', "    ")), style));
+                    if part.ends_with('\n') {
+                        flush(&mut out, &mut line, &mut images)
+                    }
+                }
+            }
+            Code(s) => line.push_span(Span::styled(clean(&s), style.reversed())),
+            HardBreak => flush(&mut out, &mut line, &mut images),
+            SoftBreak => line.push_span(" "),
+            TaskListMarker(done) => line.push_span(if done { "[x] " } else { "[ ] " }),
+            Rule => {
+                out.push(Block::Rule);
+                gap(&mut out)
+            }
+            _ => {}
+        }
+    }
+    flush(&mut out, &mut line, &mut images);
+    if matches!(out.last(),Some(Block::Text(l)) if l.spans.is_empty()) {
+        out.pop();
+    }
+    out
+}

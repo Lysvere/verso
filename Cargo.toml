@@ -1,0 +1,16 @@
+[package]
+name="verso"
+version="0.5.0"
+edition="2024"
+
+[dependencies]
+ratatui="0.29"
+crossterm="0.28"
+pulldown-cmark="0.13"
+unicode-width="0.2"
+unicode-segmentation="1"
+image={version="0.25",default-features=false,features=["png","jpeg","webp","gif"]}
+base64="0.21"
+lru="0.12"
+libc="0.2"
+syntect = { version = "5", default-features = false, features = ["default-fancy"] }

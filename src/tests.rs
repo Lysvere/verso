@@ -1,0 +1,283 @@
+use crate::{app::App, layout::Page, markdown::parse, ui};
+use crossterm::event::KeyCode::*;
+use ratatui::{Terminal, backend::TestBackend, style::Color};
+fn reader(s: &str) -> App {
+    App {
+        blocks: parse(s),
+        ..Default::default()
+    }
+}
+#[test]
+fn render() {
+    for (w, h) in [(1, 1), (10, 4), (40, 10), (120, 30)] {
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+        let mut a = reader("# Hello\n\n**world**");
+        t.draw(|f| ui::draw(f, &mut a, &mut Default::default()))
+            .unwrap();
+        if w > 1 {
+            let cell = &t.backend().buffer()[((w - a.width as u16) / 2, u16::from(h > 8))];
+            assert_eq!(cell.symbol(), "H");
+            assert_eq!(cell.fg, Color::Cyan);
+        }
+    }
+}
+#[test]
+fn content() {
+    let p = Page::new(
+        &parse(
+            "- [x] ok\n  - sub\n\n```\n  a  b\n```\n\n😀 café \x1b[31m [link](https://example.org/longpath)",
+        ),
+        8,
+    );
+    for part in [
+        "[x] ok",
+        "  • sub",
+        "  a  b",
+        "😀 café",
+        "https://example.org/longpath",
+    ] {
+        assert!(p.text.contains(part), "{}", p.text)
+    }
+    assert!(!p.text.contains('\x1b'));
+    assert!(p.rows.iter().all(|r| r.width() <= 8))
+}
+#[test]
+fn table() {
+    let b = parse("|Name|Value|\n|---|---|\n|One|Two|");
+    assert!(Page::new(&b, 8).text.contains("name: one"));
+    assert!(Page::new(&b, 60).text.contains("one   two"));
+}
+#[test]
+fn search_and_reflow() {
+    let mut a = reader(&format!(
+        "Start\n\n{}\n\nTARGET\n\ntarget",
+        "word ".repeat(100)
+    ));
+    a.resize(4, 3);
+    for c in "/Target".chars() {
+        a.key(Char(c).into());
+    }
+    a.key(Enter.into());
+    assert_eq!(a.search.hits.len(), 2);
+    assert!(a.top > 50);
+    a.key(Char('N').into());
+    assert_eq!(a.search.current, 1);
+    a.resize(20, 3);
+    assert_eq!(a.search.current, 1);
+    assert!(a.top > 20);
+    a.key(Char('n').into());
+    assert_eq!(a.search.current, 0);
+    a.key(Esc.into());
+    assert!(a.search.hits.is_empty());
+}
+#[test]
+fn large_document() {
+    let mut a = reader(&"text\n\n".repeat(10000));
+    a.resize(80, 20);
+    for _ in 0..20000 {
+        a.key(Down.into());
+    }
+    assert_eq!(a.top, 19979);
+    a.key(Home.into());
+    assert_eq!(a.top, 0);
+}
+
+#[test]
+fn independent_probes() {
+    use crate::terminal::parse;
+    let (caps, keys) = parse("j\x1b[1;3R\x1b_Gi=31;OK\x1b\\\x1b[?62;c\x1b[B");
+    assert!(caps.graphics && caps.sizing);
+    assert_eq!(keys, [Char('j'), Down]);
+    assert!(!parse("\x1b_Gi=31;OK").0.graphics);
+    assert!(!parse("\x1b[1;1R").0.sizing);
+    assert!(!parse("\x1b_Gi=31;OK\x1b\\").0.sizing);
+}
+#[test]
+fn scaled_search() {
+    let mut a = reader("# This heading is long enough to wrap\n\n## Hello");
+    a.settings.caps.sizing = true;
+    a.resize(40, 10);
+    assert!(a.page.headings.len() >= 3);
+    for c in "/heading".chars() {
+        a.key(Char(c).into());
+    }
+    let mut out = vec![];
+    crate::render::heading(&mut out, a.search.highlight(&a.page, 0), 1).unwrap();
+    let s = String::from_utf8(out).unwrap();
+    assert!(s.contains("66;s=2;") && s.contains("30;43"));
+    a.resize(24, 8);
+    assert!(a.page.headings.is_empty());
+}
+#[test]
+fn graphics_and_caption() {
+    let mut a = reader(
+        "![Test](images/landscape.png)\n\nfoo ![Inline](images/portrait.jpg)\n\n![Outside](../README.md)",
+    );
+    a.settings.root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples");
+    a.settings.caps.graphics = true;
+    a.settings.caps.cell = Some((9, 20));
+    a.resize(80, 20);
+    assert_eq!(a.page.pictures.len(), 2);
+    assert!(a.page.text.contains("test") && a.page.text.contains("foo inline"));
+    let mut r = crate::render::Renderer::default();
+    r.visible = true;
+    r.origin = (1, 1);
+    let mut buf = vec![];
+    r.paint(&mut buf, &mut a).unwrap();
+    let s = String::from_utf8(buf).unwrap();
+    assert!(s.contains("a=t") && s.contains("m=1") && s.contains("a=p"));
+    let mut buf = vec![];
+    r.clear(&mut buf).unwrap();
+    r.visible = true;
+    a.top = 1;
+    r.paint(&mut buf, &mut a).unwrap();
+    let s = String::from_utf8(buf).unwrap();
+    assert!(s.contains("a=d") && s.contains("y=20,") && !s.contains("a=t"));
+}
+#[test]
+fn image_fallbacks() {
+    let mut a = reader(
+        "![Sun](images/portrait.jpg)\n\n![Missing](missing.png)\n\n![Remote](https://example.org/a.png)",
+    );
+    a.settings.root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples");
+    a.resize(60, 10);
+    assert!(a.page.pictures.is_empty());
+    a.settings.caps.graphics = true;
+    a.resize(61, 10);
+    assert!(a.page.pictures.is_empty());
+    a.settings.caps.cell = Some((9, 20));
+    a.resize(62, 10);
+    assert_eq!(a.page.pictures.len(), 1);
+    assert!(a.page.text.contains("[image] missing") && a.page.text.contains("[image] remote"));
+    a.settings.root.push("images");
+    assert!(
+        a.settings
+            .picture("../images/portrait.jpg", 60, 10)
+            .is_some()
+    );
+    a.settings.root.push("subdirectory");
+    assert!(a.settings.picture("/etc/passwd", 60, 10).is_none());
+}
+
+#[test]
+fn half_page() {
+    use crossterm::event::{KeyEvent, KeyModifiers};
+    let ctrl = |c| KeyEvent::new(Char(c), KeyModifiers::CONTROL);
+    let mut a = reader(&"abc\n\n".repeat(30));
+    for height in [1, 7, 10] {
+        a.resize(50, height);
+        a.key(Home.into());
+        a.key(ctrl('d'));
+        assert_eq!(a.top, (height / 2).max(1));
+        a.key(ctrl('u'));
+        a.key(ctrl('u'));
+        assert_eq!(a.top, 0);
+        a.key(End.into());
+        a.key(ctrl('d'));
+        assert_eq!(a.top, a.max());
+    }
+    a.key(Char('/').into());
+    a.key(ctrl('u'));
+    assert!(a.search.query.is_empty());
+    assert_eq!(a.top, a.max());
+}
+
+#[test]
+fn syntax() {
+    for language in ["rs", "js", "sh", "py", "json"] {
+        let lines = crate::code::highlight(language, "\"hello\"\n");
+        assert!(
+            lines[0]
+                .spans
+                .iter()
+                .any(|s| s.style.fg == Some(Color::Green)),
+            "{language}"
+        );
+    }
+    let mut a = reader("```rust\n/* comment\ncontinued */\nlet x = 32;\n\n```");
+    a.resize(30, 10);
+    assert_eq!(a.page.rows[2].spans[1].style.fg, Some(Color::DarkGray));
+    assert!(
+        a.page.rows[3]
+            .spans
+            .iter()
+            .any(|s| s.style.fg == Some(Color::Indexed(208)))
+    );
+    for c in "/32".chars() {
+        a.key(Char(c).into());
+    }
+    assert!(
+        a.search
+            .highlight(&a.page, 3)
+            .spans
+            .iter()
+            .any(|s| s.content == "3" && s.style.bg == Some(Color::Yellow))
+    );
+    a.resize(8, 10);
+    assert_eq!(a.search.hits.len(), 1);
+    assert!(a.page.rows.iter().all(|l| l.width() == 8));
+    assert_eq!(
+        crate::code::highlight("unknown-lang", "  raw")[0].to_string(),
+        "  raw"
+    );
+}
+
+#[test]
+fn thumbnails() {
+    let mut a = reader(
+        "x ![one](images/transparent.png) ![longer](images/transparent.png) tail\n\n- ![list](images/portrait.jpg)\n\n> ![quote](images/portrait.jpg)",
+    );
+    a.settings.root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples");
+    a.settings.caps.graphics = true;
+    a.settings.caps.cell = Some((9, 20));
+    a.resize(50, 12);
+    assert_eq!(a.page.pictures[&0].len(), 2);
+    assert_eq!(a.page.pictures.len(), 3);
+    assert_eq!(a.page.pictures[&0][0].column, 2);
+    for c in "/longer tail".chars() {
+        a.key(Char(c).into());
+    }
+    assert_eq!(a.search.hits.len(), 1);
+    let row = a.search.highlight(&a.page, 0);
+    assert!(
+        row.spans
+            .iter()
+            .any(|s| s.content == "t" && s.style.bg == Some(Color::Yellow))
+    );
+    assert!(
+        row.spans
+            .iter()
+            .any(|s| s.content == "    " && s.style.bg == Some(Color::Yellow))
+    );
+    a.resize(7, 12);
+    assert_eq!(a.page.pictures.len(), 4);
+    assert!(
+        a.page
+            .pictures
+            .values()
+            .flatten()
+            .all(|p| p.picture.rows == 1 && p.column + p.picture.cols <= 7)
+    );
+}
+
+#[test]
+fn code_labels() {
+    for name in ["Rust", "python", "js", "sh", "json", "Unknown"] {
+        let mut a = reader(&format!("```{name} extra\nbody\n```"));
+        a.resize(20, 6);
+        assert_eq!(
+            a.page.rows[0].to_string(),
+            format!("{:>18}  ", name.to_lowercase())
+        );
+        assert_eq!(a.page.rows[0].style.bg, a.page.rows[1].style.bg);
+        assert_eq!(a.page.text, "\nbody\n");
+        a.resize(6, 6);
+        assert_eq!(a.page.rows[0].width(), 6);
+        assert_eq!(a.top, 0);
+    }
+    for source in ["```\nbody\n```", "    body"] {
+        assert_eq!(Page::new(&parse(source), 20).rows.len(), 1);
+    }
+    let p = Page::new(&parse("```日本語\nx\n```"), 7);
+    assert_eq!(p.rows[0].to_string(), "   日  ");
+}
