@@ -3,6 +3,9 @@ use ratatui::prelude::*;
 use std::sync::LazyLock;
 use syntect::parsing::{ParseState, ScopeStack, SyntaxSet};
 
+pub const BACKGROUND: Color = Color::Indexed(236);
+pub const INLINE_TEXT: Color = Color::Rgb(212, 212, 212);
+
 static SYNTAX: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_newlines);
 
 fn color(scopes: &ScopeStack) -> Color {

@@ -103,7 +103,7 @@ fn wrap(text: &mut String, cell: &Row, width: usize, style: Style) -> Vec<Line> 
             if !buf.is_empty() {
                 line.starts.insert(line.row.spans.len(), start);
                 line.row
-                    .push_span(Span::styled(std::mem::take(buf), span.style.patch(style)));
+                    .push_span(Span::styled(std::mem::take(buf), style.patch(span.style)));
             }
         };
         for word in span.content.split_inclusive(char::is_whitespace) {

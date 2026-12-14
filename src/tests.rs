@@ -118,7 +118,7 @@ fn scaled_search() {
         a.key(Char(c).into());
     }
     let mut out = vec![];
-    crate::render::heading(&mut out, a.search.highlight(&a.page, 0), 1).unwrap();
+    crate::render::heading_with_color(&mut out, a.search.highlight(&a.page, 0), 1, true).unwrap();
     let s = String::from_utf8(out).unwrap();
     assert!(s.contains("66;s=2;") && s.contains("30;43"));
     a.resize(24, 8);
@@ -358,4 +358,63 @@ fn table_keeps_shortcuts_and_punctuation_together() {
     let rows: Vec<_> = page.rows.iter().map(ToString::to_string).collect();
     assert!(rows.iter().any(|line| line.contains("Ctrl+C")));
     assert!(rows.iter().any(|line| line.contains("match,")));
+}
+
+#[test]
+fn inline_code_styles_and_search() {
+    use ratatui::style::Modifier;
+    let mut a = reader(
+        "Run **`cmd`** or *`cmd`*.\n\n- `cmd`\n\n> `cmd`\n\n#### `cmd`\n\n| `cmd` |\n|---|\n| `cmd` |",
+    );
+    a.settings.caps.sizing = true;
+    a.resize(60, 20);
+    let spans: Vec<_> = a
+        .page
+        .rows
+        .iter()
+        .flat_map(|r| &r.spans)
+        .filter(|s| s.content == "cmd")
+        .collect();
+    assert_eq!(spans.len(), 7);
+    for s in &spans {
+        assert_eq!(s.style.bg, Some(Color::Indexed(236)));
+        assert_eq!(s.style.fg, Some(Color::Rgb(212, 212, 212)));
+        assert!(!s.style.add_modifier.contains(Modifier::REVERSED));
+    }
+    assert!(spans[0].style.add_modifier.contains(Modifier::BOLD));
+    assert!(spans[1].style.add_modifier.contains(Modifier::ITALIC));
+    assert!(!spans[4].style.add_modifier.contains(Modifier::ITALIC));
+    let mut a = reader("Try ``a`b abcdefghijk``.");
+    a.resize(8, 6);
+    assert_eq!(a.page.text, "try a`b abcdefghijk.\n");
+    for c in "/abcdefghijk".chars() {
+        a.key(Char(c).into());
+    }
+    assert_eq!(a.search.hits.len(), 1);
+    let count: usize = (0..a.page.rows.len())
+        .map(|i| {
+            a.search
+                .highlight(&a.page, i)
+                .spans
+                .iter()
+                .filter(|s| s.style.bg == Some(Color::Yellow))
+                .count()
+        })
+        .sum();
+    assert_eq!(count, 11);
+}
+
+#[test]
+fn scaled_inline_code() {
+    let mut a = reader("# Run `verso`");
+    a.settings.caps.sizing = true;
+    a.resize(60, 8);
+    for color in [true, false] {
+        let mut buf = vec![];
+        crate::render::heading_with_color(&mut buf, a.page.rows[0].clone(), 1, color).unwrap();
+        let output = String::from_utf8(buf).unwrap();
+        assert_eq!(output.contains("38;2;212;212;212;48;5;236"), color);
+        assert_eq!(output.contains(";36m"), color);
+        assert!(output.contains("verso"));
+    }
 }

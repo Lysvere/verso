@@ -51,6 +51,7 @@ pub fn parse(src: &str) -> Vec<Block> {
     )
     .peekable();
     let mut heading = 0;
+    let mut emphasis = 0;
     let mut alignments = Vec::new();
     let mut paragraph_start = false;
     while let Some(e) = events.next() {
@@ -72,7 +73,10 @@ pub fn parse(src: &str) -> Vec<Block> {
                         }
                     }
                     Strong => style = style.bold(),
-                    Emphasis => style = style.italic(),
+                    Emphasis => {
+                        emphasis += 1;
+                        style = style.italic()
+                    }
                     Strikethrough => style = style.crossed_out(),
                     Link { dest_url, .. } => {
                         style = style.cyan().underlined();
@@ -165,6 +169,7 @@ pub fn parse(src: &str) -> Vec<Block> {
             End(t) => {
                 style = stack.pop().unwrap();
                 match t {
+                    EndTag::Emphasis => emphasis -= 1,
                     EndTag::Heading(_) => {
                         out.push(Block::Heading(heading, std::mem::take(&mut line)));
                         heading = 0;
@@ -217,7 +222,16 @@ pub fn parse(src: &str) -> Vec<Block> {
                     }
                 }
             }
-            Code(s) => line.push_span(Span::styled(clean(&s), style.reversed())),
+            Code(s) => {
+                let mut inline = style
+                    .fg(crate::code::INLINE_TEXT)
+                    .bg(crate::code::BACKGROUND)
+                    .not_dim();
+                if emphasis == 0 {
+                    inline = inline.not_italic()
+                }
+                line.push_span(Span::styled(clean(&s), inline))
+            }
             HardBreak => flush(&mut out, &mut line, &mut images),
             SoftBreak => line.push_span(" "),
             TaskListMarker(done) => line.push_span(if done { "[x] " } else { "[ ] " }),

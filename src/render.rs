@@ -14,29 +14,39 @@ pub struct Renderer {
     pub visible: bool,
 }
 pub fn heading(out: &mut impl Write, row: Row, level: u8) -> io::Result<()> {
+    heading_with_color(
+        out,
+        row,
+        level,
+        !crossterm::style::Colored::ansi_color_disabled_memoized(),
+    )
+}
+pub(crate) fn heading_with_color(
+    out: &mut impl Write,
+    row: Row,
+    level: u8,
+    color: bool,
+) -> io::Result<()> {
     let scale = if level == 1 { "s=2" } else { "s=2:n=3:d=4:v=2" };
     for s in row.spans {
         if s.content.is_empty() {
             continue;
         }
-        let bg = match s.style.bg {
-            Some(Color::Yellow) => ";30;43",
-            Some(Color::Cyan) => ";30;46",
-            _ => "",
+        let colors = match (color, s.style.bg) {
+            (false, _) => "",
+            (true, Some(Color::Yellow)) => ";30;43",
+            (true, Some(Color::Cyan)) => ";30;46",
+            (true, Some(crate::code::BACKGROUND)) => ";38;2;212;212;212;48;5;236",
+            _ => ";36",
         };
         let italic = if s.style.add_modifier.contains(Modifier::ITALIC) {
             ";3"
         } else {
             ""
         };
-        let rev = if s.style.add_modifier.contains(Modifier::REVERSED) {
-            ";7"
-        } else {
-            ""
-        };
         write!(
             out,
-            "\x1b[0;1;36{italic}{rev}{bg}m\x1b]66;{scale};{}\x1b\\",
+            "\x1b[0;1{italic}{colors}m\x1b]66;{scale};{}\x1b\\",
             s.content
         )?
     }

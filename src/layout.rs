@@ -56,6 +56,9 @@ impl Page {
                 Block::Heading(level, l) if settings.caps.sizing && *level >= 3 => {
                     let mut l = l.clone();
                     for span in &mut l.spans {
+                        if span.style.bg == Some(crate::code::BACKGROUND) {
+                            continue;
+                        }
                         span.style = span.style.not_italic();
                         if *level >= 4 {
                             span.style.fg = None
@@ -91,7 +94,7 @@ impl Page {
                 Block::Mixed(line, images) => p.wrap_inline(line, width, images, settings),
                 Block::Code { language, lines } => {
                     let pad = if width >= 6 { 2 } else { 0 };
-                    let style = Style::default().bg(Color::Indexed(236)).fg(Color::Gray);
+                    let style = Style::default().bg(crate::code::BACKGROUND).fg(Color::Gray);
                     if let Some(language) = language {
                         // Reserve a blank searchable line so labels never count as matches.
                         p.offsets.push(p.text.len());
