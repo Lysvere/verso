@@ -37,11 +37,12 @@ impl App {
     }
     fn jump(&mut self) {
         if let Some(hit) = self.search.hits.get(self.search.current) {
-            let i = self
-                .page
-                .offsets
-                .partition_point(|a| a <= hit)
-                .saturating_sub(1);
+            let i = self.page.tables.row_for(*hit).unwrap_or_else(|| {
+                self.page
+                    .offsets
+                    .partition_point(|a| a <= hit)
+                    .saturating_sub(1)
+            });
             self.top = i.saturating_sub(self.height / 3).min(self.max())
         }
     }

@@ -16,7 +16,7 @@ pub enum Block {
     Image(String, String),
     Text(Row),
     Rule,
-    Table(Vec<Vec<Row>>),
+    Table(Vec<pulldown_cmark::Alignment>, Vec<Vec<Row>>),
 }
 pub fn clean(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).collect()
@@ -51,7 +51,7 @@ pub fn parse(src: &str) -> Vec<Block> {
     )
     .peekable();
     let mut heading = 0;
-    let mut in_table = false;
+    let mut alignments = Vec::new();
     let mut paragraph_start = false;
     while let Some(e) = events.next() {
         let first = std::mem::take(&mut paragraph_start);
@@ -102,7 +102,7 @@ pub fn parse(src: &str) -> Vec<Block> {
                             if quote > 0 && line.spans.is_empty() {
                                 line.push_span("│ ".repeat(quote).dim())
                             }
-                            if heading == 0 && !in_table {
+                            if heading == 0 && alignments.is_empty() {
                                 images.push(InlineImage {
                                     span: line.spans.len(),
                                     source: dest_url.into_string(),
@@ -112,7 +112,7 @@ pub fn parse(src: &str) -> Vec<Block> {
                             line.push_span(format!("[image] {alt}").dim())
                         }
                     }
-                    Table(_) => in_table = true,
+                    Table(cols) => alignments = cols,
                     BlockQuote(_) => {
                         quote += 1;
                         style = style.dim()
@@ -181,8 +181,10 @@ pub fn parse(src: &str) -> Vec<Block> {
                     }
                     EndTag::TableCell => table.last_mut().unwrap().push(std::mem::take(&mut line)),
                     EndTag::Table => {
-                        in_table = false;
-                        out.push(Block::Table(std::mem::take(&mut table)));
+                        out.push(Block::Table(
+                            std::mem::take(&mut alignments),
+                            std::mem::take(&mut table),
+                        ));
                         gap(&mut out)
                     }
                     EndTag::Item => flush(&mut out, &mut line, &mut images),

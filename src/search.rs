@@ -21,10 +21,12 @@ impl Search {
     }
     pub fn highlight(&self, page: &Page, i: usize) -> Row {
         let l = &page.rows[i];
+        let table = page.tables.spans.get(&i);
         let mut pos = page.offsets[i];
         let mut k = self.hits.partition_point(|h| h + self.len <= pos);
         if k == self.hits.len()
-            || self.hits[k] >= page.offsets.get(i + 1).copied().unwrap_or(page.text.len())
+            || (table.is_none()
+                && self.hits[k] >= page.offsets.get(i + 1).copied().unwrap_or(page.text.len()))
         {
             return l.clone();
         }
@@ -38,6 +40,14 @@ impl Search {
             .filter_map(|p| p.inline)
             .peekable();
         for (index, s) in l.spans.iter().enumerate() {
+            if let Some(mapping) = table {
+                let Some(start) = mapping.get(&index) else {
+                    row.push_span(s.clone());
+                    continue;
+                };
+                pos = *start;
+                k = self.hits.partition_point(|h| h + self.len <= pos);
+            }
             if page.code_rows.contains(&i) && (index == 0 || index + 1 == l.spans.len()) {
                 row.push_span(s.clone());
                 continue;

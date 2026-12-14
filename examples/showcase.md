@@ -61,3 +61,16 @@ An unlabeled block keeps its indentation.
 - Compare ![morning](images/landscape.png) with ![evening](images/portrait.jpg).
 
 > A small palette ![two circles](images/transparent.png) inside a quote.
+
+## Reference tables
+
+| Key | Action |
+| :--- | :--- |
+| `Ctrl+D` | Scroll down half a page |
+| `Ctrl+U` | Scroll up half a page |
+| **Enter** | Find text, ignoring case and wrapping at the end of the document |
+
+| Location | Light | Frame | Rating | Notes |
+| :--- | :---: | ---: | :---: | :--- |
+| 東京 | 🌅 | 12 | 5 | [Gallery](https://example.org/photos/morning-ridge) |
+| Oslo | ☁️ | 3 | | *Overcast* |

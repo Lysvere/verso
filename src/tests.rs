@@ -44,8 +44,24 @@ fn content() {
 #[test]
 fn table() {
     let b = parse("|Name|Value|\n|---|---|\n|One|Two|");
-    assert!(Page::new(&b, 8).text.contains("name: one"));
-    assert!(Page::new(&b, 60).text.contains("one   two"));
+    let narrow = Page::new(&b, 9);
+    assert_eq!(narrow.rows[0].to_string(), "Name: One");
+    let wide = Page::new(&b, 60);
+    assert_eq!(
+        wide.rows
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        [
+            "╭──────┬───────╮",
+            "│ Name │ Value │",
+            "├──────┼───────┤",
+            "│ One  │ Two   │",
+            "╰──────┴───────╯"
+        ]
+    );
+    assert_eq!(wide.rows[1].spans[2].style.fg, Some(Color::Cyan));
+    assert_eq!(wide.text, "name\nvalue\none\ntwo\n");
 }
 #[test]
 fn search_and_reflow() {
@@ -280,4 +296,66 @@ fn code_labels() {
     }
     let p = Page::new(&parse("```日本語\nx\n```"), 7);
     assert_eq!(p.rows[0].to_string(), "   日  ");
+}
+
+#[test]
+fn aligned_cells() {
+    let b = parse("| Left | Mid | Count |\n|:---|:---:|---:|\n| **x** | y | 1 |\n| 東京 | | 😀 |");
+    let p = Page::new(&b, 60);
+    assert_eq!(p.rows[3].to_string(), "│ x    │  y  │     1 │");
+    assert!(
+        p.rows[3].spans[2]
+            .style
+            .add_modifier
+            .contains(ratatui::style::Modifier::BOLD)
+    );
+    assert!(p.rows.iter().all(|r| r.width() == p.rows[0].width()));
+    let header = parse("| First | Second |\n|---|---|");
+    assert_eq!(Page::new(&header, 50).rows.len(), 3);
+    assert_eq!(Page::new(&header, 8).text, "first\nsecond\n");
+}
+
+#[test]
+fn table_wrap_search() {
+    let mut a = reader(
+        "| Key | Action |\n|---|---|\n| Short | alpha beta gamma |\n| Long | abcdefghijklmnopqrstuvwxyz |",
+    );
+    a.resize(18, 3);
+    assert!(a.page.rows.iter().all(|r| r.width() == 18));
+    assert_eq!(a.page.rows[4].to_string(), "│       │ beta   │");
+    for c in "/beta gamma".chars() {
+        a.key(Char(c).into());
+    }
+    a.key(Enter.into());
+    assert_eq!(a.search.hits.len(), 1);
+    assert_eq!(a.top, 3);
+    for i in [4, 5] {
+        let row = a.search.highlight(&a.page, i);
+        assert!(row.spans.iter().any(|s| s.style.bg == Some(Color::Yellow)));
+        assert_eq!(row.spans[0].style.bg, None);
+    }
+    a.resize(60, 3);
+    assert_eq!(a.search.hits.len(), 1);
+    assert!(a.page.rows[a.top].to_string().contains("alpha"));
+    a.resize(12, 3);
+    assert!(a.page.rows.iter().all(|r| r.width() <= 12));
+    assert!(
+        a.page
+            .rows
+            .iter()
+            .any(|r| r.to_string().starts_with("        beta"))
+    );
+}
+
+#[test]
+fn table_keeps_shortcuts_and_punctuation_together() {
+    let page = Page::new(
+        &parse(
+            "| Action |\n|---|\n| Quit (use Ctrl+C while typing) |\n| previous match, wrapping around |",
+        ),
+        18,
+    );
+    let rows: Vec<_> = page.rows.iter().map(ToString::to_string).collect();
+    assert!(rows.iter().any(|line| line.contains("Ctrl+C")));
+    assert!(rows.iter().any(|line| line.contains("match,")));
 }

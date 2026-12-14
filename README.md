@@ -31,7 +31,7 @@ You can also run `cargo run -- README.md` without installing.
 
 Search covers visible text across soft wraps. Hard line breaks separate
 searchable lines. Links show their destinations.
-HTML is displayed as text. Wide tables switch to labeled fields.
+HTML is displayed as text. Tables follow Markdown column alignment and wrap long cells. Very narrow views switch to labeled fields.
 
 The reader expects one UTF-8 file and an interactive terminal. It loads
 the document into memory and never modifies the file.

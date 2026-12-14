@@ -10,13 +10,15 @@ pub struct Placement {
 }
 #[derive(Default)]
 pub struct Page {
+    pub tables: crate::table::Index,
     pub code_rows: std::collections::HashSet<usize>,
     pub headings: std::collections::HashMap<usize, u8>,
     pub pictures: std::collections::BTreeMap<usize, Vec<Placement>>,
     pub rows: Vec<Row>,
     pub offsets: Vec<usize>,
     pub text: String,
-    pub anchors: Vec<(usize, usize)>,
+    // Block, logical table row, then byte offset or wrapped subrow.
+    pub anchors: Vec<(usize, usize, usize)>,
 }
 impl Page {
     #[cfg(test)]
@@ -129,46 +131,16 @@ impl Page {
                 }
                 Block::Text(l) => p.wrap(l, width),
                 Block::Rule => p.wrap(&Row::from("─".repeat(width).dim()), width),
-                Block::Table(rows) => {
-                    let mut sizes = vec![0; rows[0].len()];
-                    for row in rows {
-                        for (size, c) in sizes.iter_mut().zip(row) {
-                            *size = (*size).max(c.width())
-                        }
-                    }
-                    let fits =
-                        sizes.iter().sum::<usize>() + 2 * sizes.len().saturating_sub(1) <= width;
-                    for (i, row) in rows.iter().enumerate() {
-                        let mut l = Row::default();
-                        for (j, c) in row.iter().enumerate() {
-                            if fits {
-                                l.spans.extend(c.spans.clone());
-                                if j + 1 < row.len() {
-                                    l.push_span(" ".repeat(sizes[j] - c.width() + 2))
-                                }
-                            } else if i > 0 || rows.len() == 1 {
-                                let mut field = rows[0][j].clone().bold();
-                                field.push_span(": ");
-                                field.spans.extend(c.spans.clone());
-                                p.wrap(&field, width)
-                            }
-                        }
-                        if fits {
-                            if i == 0 {
-                                l = l.bold()
-                            }
-                            p.wrap(&l, width)
-                        } else if i > 0 && i + 1 < rows.len() {
-                            p.wrap(&Row::default(), width)
-                        }
-                    }
+                Block::Table(alignments, rows) => {
+                    crate::table::render(&mut p, id, alignments, rows, width);
+                    continue;
                 }
             }
             // Anchor by byte position within the block so reflow preserves the reading position.
             p.anchors.extend(
                 p.offsets[start..]
                     .iter()
-                    .map(|offset| (id, offset - p.offsets[start])),
+                    .map(|offset| (id, 0, offset - p.offsets[start])),
             );
         }
         p

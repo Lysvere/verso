@@ -1,6 +1,7 @@
 mod code;
 mod images;
 mod render;
+mod table;
 mod terminal;
 use std::io::Write;
 mod app;
