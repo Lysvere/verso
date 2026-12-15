@@ -67,6 +67,11 @@ pub fn draw(f: &mut Frame, a: &mut App, renderer: &mut crate::render::Renderer) 
     } else {
         (a.name.clone(), format!(" {pct}%  ? help "))
     };
+    let right = if a.stale {
+        " Reload failed · retrying ".to_owned()
+    } else {
+        right
+    };
     let right = Line::from(right).dim();
     let split = r.width.saturating_sub(right.width() as u16);
     f.render_widget(left.dim(), Rect::new(0, r.height - 1, split, 1));

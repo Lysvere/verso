@@ -9,10 +9,16 @@ pub struct App {
     pub top: usize,
     pub height: usize,
     pub width: usize,
+    pub stale: bool,
     pub help: bool,
     pub name: String,
 }
 impl App {
+    pub fn reload(&mut self, source: &str) {
+        self.blocks = crate::markdown::parse(source);
+        self.width = 0;
+    }
+
     pub fn max(&self) -> usize {
         self.page.rows.len().saturating_sub(self.height)
     }

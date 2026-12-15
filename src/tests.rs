@@ -418,3 +418,55 @@ fn scaled_inline_code() {
         assert!(output.contains("verso"));
     }
 }
+
+#[test]
+fn reload_keeps_position_and_refreshes_search() {
+    let source = "match\n\n".repeat(30);
+    let mut a = reader(&source);
+    a.search.query = "match".into();
+    a.search.editing = true;
+    a.help = true;
+    a.resize(40, 6);
+    a.top = a.max();
+    let top = a.top;
+    a.reload(&(source + "match\n\nmore"));
+    a.resize(40, 6);
+    assert_eq!(a.top, top);
+    assert!(a.top < a.max());
+    assert!(a.help && a.search.editing);
+    assert_eq!(a.search.hits.len(), 31);
+    a.reload("");
+    a.resize(40, 6);
+    assert_eq!(a.top, 0);
+    assert!(a.search.hits.is_empty());
+}
+
+#[test]
+fn watch_debounces_and_recovers() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("verso-watch-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("test.md");
+    fs::write(&path, "one").unwrap();
+    let mut w = crate::watch::Watch::new(&path).unwrap();
+    w.start("one".into());
+    assert_eq!(w.check(&path, w.next).unwrap(), None);
+    fs::write(&path, "partial").unwrap();
+    assert_eq!(w.check(&path, w.next).unwrap(), None);
+    let tmp = dir.join("new");
+    fs::write(&tmp, "two").unwrap();
+    fs::rename(tmp, &path).unwrap();
+    assert_eq!(w.check(&path, w.next).unwrap(), None);
+    assert_eq!(w.check(&path, w.next).unwrap(), Some("two"));
+    fs::remove_file(&path).unwrap();
+    assert!(w.check(&path, w.next).is_err());
+    fs::write(&path, [0xff]).unwrap();
+    assert_eq!(w.check(&path, w.next).unwrap(), None);
+    assert!(w.check(&path, w.next).is_err());
+    fs::write(&path, "two").unwrap();
+    assert_eq!(w.check(&path, w.next).unwrap(), None);
+    assert_eq!(w.check(&path, w.next).unwrap(), None);
+    assert!(w.settled());
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+}

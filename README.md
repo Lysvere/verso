@@ -27,7 +27,11 @@ verso README.md
 ```
 
 Verso opens one local UTF-8 file in an interactive terminal. It loads the
-file into memory and never modifies it.
+file into memory and never modifies it. By default, Verso reloads saved
+changes automatically and keeps your reading position as closely as possible.
+Appending text won't pull you to the bottom. If the file becomes unreadable,
+Verso keeps the last readable version on screen and retries automatically.
+Use `verso --no-watch README.md` to keep the original view.
 
 ## Controls
 
@@ -75,6 +79,7 @@ Run `verso --diagnostics` to see what your terminal supports, or use
 
 | Flag | Effect |
 | --- | --- |
+| `--no-watch` | Disable automatic reloads |
 | `--plain` | Skip probes and use native text throughout |
 | `--no-images` | Show alt text instead of images |
 | `--no-text-sizing` | Keep headings at the normal font size |

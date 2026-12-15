@@ -9,6 +9,7 @@ mod layout;
 mod markdown;
 mod search;
 mod ui;
+mod watch;
 use crossterm::{
     event::{self, Event, KeyEventKind},
     execute,
@@ -19,7 +20,7 @@ use std::{
     io::{self, IsTerminal},
     process::ExitCode,
 };
-const USAGE: &str = "Usage: verso [--plain] [--no-images] [--no-text-sizing] <file>\n       verso --diagnostics\n       verso --help | --version\n\nPress ? for shortcuts and q to quit.";
+const USAGE: &str = "Usage: verso [--no-watch] [--plain] [--no-images] [--no-text-sizing] <file>\n       verso --diagnostics\n       verso --help | --version\n\nPress ? for shortcuts and q to quit.";
 struct Update;
 impl Drop for Update {
     fn drop(&mut self) {
@@ -36,10 +37,12 @@ impl Drop for Screen {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (mut sizing, mut images, mut diag) = (true, true, false);
     let mut file = None;
+    let mut live = true;
     let mut flags = true;
     for arg in env::args_os().skip(1) {
         match if flags { arg.to_str() } else { None } {
             Some("--") => flags = false,
+            Some("--no-watch") => live = false,
             Some("--plain") => {
                 sizing = false;
                 images = false
@@ -67,6 +70,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err(USAGE.into());
     }
     let path = file.unwrap_or_default();
+    let mut watcher = if live && !diag {
+        watch::Watch::new(&path)
+    } else {
+        None
+    };
     let src = if diag {
         String::new()
     } else {
@@ -81,6 +89,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         blocks: markdown::parse(&src),
         ..Default::default()
     };
+    if let Some(w) = &mut watcher {
+        w.start(src);
+    }
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         drop(Screen);
@@ -116,7 +127,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut pending = keys.into_iter();
     let mut renderer = render::Renderer::default();
     let mut term = ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(io::stdout()))?;
-    loop {
+    'draw: loop {
         let mut out = io::stdout();
         let sync = caps.sizing || caps.graphics;
         if sync {
@@ -143,6 +154,31 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 break;
             }
             continue;
+        }
+        if let Some(w) = &mut watcher {
+            loop {
+                let now = std::time::Instant::now();
+                if now >= w.next {
+                    let result = w.check(&path, now);
+                    let was_stale = a.stale;
+                    if let Ok(Some(source)) = result {
+                        a.stale = false;
+                        a.reload(source);
+                        continue 'draw;
+                    }
+                    if result.is_err() {
+                        a.stale = true;
+                    } else if w.settled() {
+                        a.stale = false;
+                    }
+                    if a.stale != was_stale {
+                        continue 'draw;
+                    }
+                }
+                if event::poll(w.next.saturating_duration_since(std::time::Instant::now()))? {
+                    break;
+                }
+            }
         }
         let input = event::read()?;
         if matches!(input, Event::Resize(..)) {
