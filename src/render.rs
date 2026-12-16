@@ -46,7 +46,12 @@ pub(crate) fn heading_with_color(
         } else {
             ""
         };
-        write!(out, "\x1b[0;1{italic}{colors}m")?;
+        let reverse = if s.style.add_modifier.contains(Modifier::REVERSED) {
+            ";7"
+        } else {
+            ""
+        };
+        write!(out, "\x1b[0;1{italic}{colors}{reverse}m")?;
         if level == 1 {
             write!(out, "\x1b]66;s=2;{}\x1b\\", s.content)?;
         } else {

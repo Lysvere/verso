@@ -21,12 +21,42 @@ pub enum Block {
 pub fn clean(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).collect()
 }
+#[cfg(test)]
 pub fn parse(src: &str) -> Vec<Block> {
+    document(src).0
+}
+
+// Ratatui preserves underline color when splitting spans during layout.
+// Reserve it for occurrence IDs until Page extracts them before rendering.
+fn link_style(style: Style, urls: &mut Vec<String>, url: String) -> Style {
+    let [_, r, g, b] = (urls.len() as u32).to_be_bytes();
+    urls.push(url);
+    style
+        .cyan()
+        .underlined()
+        .underline_color(Color::Rgb(r, g, b))
+}
+fn hostname(url: &str) -> Option<&str> {
+    let (scheme, rest) = url.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+    let host = if authority.starts_with('[') {
+        &authority[..=authority.find(']')?]
+    } else {
+        authority.split(':').next()?
+    };
+    (!host.is_empty()).then_some(host)
+}
+pub fn document(src: &str) -> (Vec<Block>, Vec<String>) {
     let mut out = vec![];
     let mut line = Row::default();
     let mut table: Vec<Vec<Row>> = vec![];
     let mut lists: Vec<Option<u64>> = vec![];
-    let mut destination = String::new();
+    let mut urls = Vec::new();
+    let mut in_link = false;
+    let finder = linkify::LinkFinder::new();
     let mut quote = 0;
     let mut images = vec![];
     let mut style = Style::default();
@@ -45,10 +75,10 @@ pub fn parse(src: &str) -> Vec<Block> {
             out.push(Block::Text(Row::default()))
         }
     };
-    let mut events = Parser::new_ext(
+    let mut events = pulldown_cmark::TextMergeStream::new(Parser::new_ext(
         src,
         Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH,
-    )
+    ))
     .peekable();
     let mut heading = 0;
     let mut emphasis = 0;
@@ -79,8 +109,11 @@ pub fn parse(src: &str) -> Vec<Block> {
                     }
                     Strikethrough => style = style.crossed_out(),
                     Link { dest_url, .. } => {
-                        style = style.cyan().underlined();
-                        destination = clean(&dest_url);
+                        in_link = true;
+                        style = link_style(style, &mut urls, clean(&dest_url));
+                        if matches!(events.peek(), Some(End(EndTag::Link))) {
+                            line.push_span(Span::styled("link", style));
+                        }
                     }
                     Image { dest_url, .. } => {
                         stack.pop();
@@ -113,7 +146,7 @@ pub fn parse(src: &str) -> Vec<Block> {
                                     alt: alt.clone(),
                                 });
                             }
-                            line.push_span(format!("[image] {alt}").dim())
+                            line.push_span(Span::styled(format!("[image] {alt}"), style.dim()))
                         }
                     }
                     Table(cols) => alignments = cols,
@@ -175,15 +208,7 @@ pub fn parse(src: &str) -> Vec<Block> {
                         heading = 0;
                         gap(&mut out)
                     }
-                    EndTag::Link => {
-                        if !line
-                            .spans
-                            .last()
-                            .is_some_and(|span| span.content == destination)
-                        {
-                            line.push_span(format!(" ⟨{destination}⟩").dim());
-                        }
-                    }
+                    EndTag::Link => in_link = false,
                     EndTag::TableCell => table.last_mut().unwrap().push(std::mem::take(&mut line)),
                     EndTag::Table => {
                         out.push(Block::Table(
@@ -210,13 +235,37 @@ pub fn parse(src: &str) -> Vec<Block> {
                     _ => {}
                 }
             }
-            Text(s) | Html(s) | InlineHtml(s) => {
+            Text(ref s) | Html(ref s) | InlineHtml(ref s) => {
                 for part in s.split_inclusive('\n') {
                     if line.spans.is_empty() && quote > 0 {
                         line.push_span("│ ".repeat(quote).dim())
                     }
 
-                    line.push_span(Span::styled(clean(&part.replace('\t', "    ")), style));
+                    let text = clean(&part.replace('\t', "    "));
+                    if in_link {
+                        let label = if urls.last() == Some(&text) {
+                            hostname(&text).unwrap_or(&text)
+                        } else {
+                            &text
+                        };
+                        line.push_span(Span::styled(label.to_owned(), style));
+                    } else if matches!(e, Text(_)) {
+                        for piece in finder.spans(&text) {
+                            let raw = piece.as_str();
+                            if piece.kind().is_some()
+                                && let Some(host) = hostname(raw)
+                            {
+                                line.push_span(Span::styled(
+                                    host.to_owned(),
+                                    link_style(style, &mut urls, raw.to_owned()),
+                                ));
+                            } else {
+                                line.push_span(Span::styled(raw.to_owned(), style));
+                            }
+                        }
+                    } else {
+                        line.push_span(Span::styled(text, style));
+                    }
                     if part.ends_with('\n') {
                         flush(&mut out, &mut line, &mut images)
                     }
@@ -246,5 +295,5 @@ pub fn parse(src: &str) -> Vec<Block> {
     if matches!(out.last(),Some(Block::Text(l)) if l.spans.is_empty()) {
         out.pop();
     }
-    out
+    (out, urls)
 }

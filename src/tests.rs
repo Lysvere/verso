@@ -2,10 +2,9 @@ use crate::{app::App, layout::Page, markdown::parse, ui};
 use crossterm::event::KeyCode::*;
 use ratatui::{Terminal, backend::TestBackend, style::Color};
 fn reader(s: &str) -> App {
-    App {
-        blocks: parse(s),
-        ..Default::default()
-    }
+    let mut a = App::default();
+    a.reload(s);
+    a
 }
 #[test]
 fn render() {
@@ -29,13 +28,7 @@ fn content() {
         ),
         8,
     );
-    for part in [
-        "[x] ok",
-        "  • sub",
-        "  a  b",
-        "😀 café",
-        "https://example.org/longpath",
-    ] {
+    for part in ["[x] ok", "  • sub", "  a  b", "😀 café", "link"] {
         assert!(p.text.contains(part), "{}", p.text)
     }
     assert!(!p.text.contains('\x1b'));
@@ -546,4 +539,88 @@ fn status_bar() {
     assert!(query.ends_with(" 0/0 "));
     a.stale = true;
     assert!(bar(&mut a, 50).ends_with(" Reload failed · retrying "));
+}
+
+#[test]
+fn compact_urls() {
+    let mut a = reader(
+        "[**Read** this](https://example.org/hidden) (https://example.org/a?q=1), <https://rust-lang.org/book>\n\n`https://example.org/code`\n\n~~~\nhttps://example.org/block\n~~~",
+    );
+    a.resize(80, 20);
+    assert!(
+        a.page
+            .text
+            .contains("read this (example.org), rust-lang.org"),
+        "{}",
+        a.page.text
+    );
+    assert_eq!(
+        a.urls,
+        [
+            "https://example.org/hidden",
+            "https://example.org/a?q=1",
+            "https://rust-lang.org/book"
+        ]
+    );
+    assert!(a.page.text.contains("https://example.org/code"));
+    assert!(a.page.text.contains("https://example.org/block"));
+    a.search.query = "hidden".into();
+    a.search.find(&a.page);
+    assert!(a.search.hits.is_empty());
+}
+#[test]
+fn link_focus() {
+    use ratatui::style::Modifier;
+    let mut a = reader(
+        "# [repeated label](one)\n\n| A | B |\n|---|---|\n| [repeated label](two) | [three](one) |",
+    );
+    a.resize(8, 4);
+    assert_eq!(a.page.links.len(), 3);
+    a.key(Tab.into());
+    assert_eq!(a.selected, Some(0));
+    assert!(a.page.links[&0].len() > 1);
+    for &(r, c) in &a.page.links[&0] {
+        assert!(
+            a.page.rows[r].spans[c]
+                .style
+                .add_modifier
+                .contains(Modifier::REVERSED)
+        );
+    }
+    a.key(BackTab.into());
+    assert_eq!(a.selected, Some(2));
+    assert!(a.top > 0);
+    a.key(BackTab.into());
+    a.resize(60, 20);
+    assert_eq!(a.selected, Some(1));
+    a.key(Esc.into());
+    assert_eq!(a.selected, None);
+    a.key(Tab.into());
+    a.key(Down.into());
+    assert_eq!(a.selected, None);
+    a.key(Tab.into());
+    a.key(Char('/').into());
+    assert_eq!(a.selected, None);
+    a.key(Esc.into());
+    a.key(Tab.into());
+    a.reload("text");
+    assert_eq!(a.selected, None);
+}
+#[test]
+fn url_footer() {
+    let mut a = reader("[go](https://example.org/path)");
+    let mut t = Terminal::new(TestBackend::new(10, 4)).unwrap();
+    let mut footer = |a: &mut App| {
+        t.draw(|f| ui::draw(f, a, &mut Default::default())).unwrap();
+        (0..10)
+            .map(|x| t.backend().buffer()[(x, 3)].symbol())
+            .collect::<String>()
+    };
+    footer(&mut a);
+    a.key(Tab.into());
+    assert_eq!(footer(&mut a), "https://ex");
+    a.key(Right.into());
+    assert_eq!(footer(&mut a), "ttps://exa");
+    a.key(Left.into());
+    assert_eq!(footer(&mut a), "https://ex");
 }

@@ -10,6 +10,7 @@ pub struct Placement {
 }
 #[derive(Default)]
 pub struct Page {
+    pub links: std::collections::BTreeMap<usize, Vec<(usize, usize)>>,
     pub tables: crate::table::Index,
     pub code_rows: std::collections::HashSet<usize>,
     pub sections: std::collections::BTreeMap<usize, String>,
@@ -153,6 +154,14 @@ impl Page {
                     .map(|offset| (id, 0, offset - p.offsets[start])),
             );
         }
+        for (row, line) in p.rows.iter_mut().enumerate() {
+            for (col, span) in line.spans.iter_mut().enumerate() {
+                if let Some(Color::Rgb(r, g, b)) = span.style.underline_color.take() {
+                    let id = u32::from_be_bytes([0, r, g, b]) as usize;
+                    p.links.entry(id).or_default().push((row, col));
+                }
+            }
+        }
         p
     }
     fn wrap(&mut self, line: &Row, width: usize) {
@@ -188,7 +197,13 @@ impl Page {
                         column: used,
                         inline: Some((row.spans.len(), alt.len())),
                     });
-                row.push_span(" ".repeat(cols));
+                row.push_span(Span::styled(
+                    " ".repeat(cols),
+                    Style {
+                        underline_color: s.style.underline_color,
+                        ..Default::default()
+                    },
+                ));
                 used += cols;
                 self.text.push_str(&alt);
                 continue;

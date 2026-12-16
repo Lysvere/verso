@@ -46,7 +46,9 @@ Use `verso --no-watch README.md` to keep the original view.
 | --- | --- |
 | `/` | Type a search term, then press `Enter` |
 | `n` / `N` | Jump to the next / previous match, wrapping around |
-| `Esc` | Cancel a search or clear highlights |
+| `Tab` / `Shift+Tab` | Select the next / previous link and show its destination |
+| `←` / `→` | Scroll a selected destination horizontally |
+| `Esc` | Deselect a link, cancel a search or clear highlights |
 | `?` | Show shortcuts |
 | `q` or `Ctrl+C` | Quit (use `Ctrl+C` while typing a search) |
 
@@ -59,7 +61,9 @@ cross a hard line break.
 Verso wraps prose at 90 columns or the available width, whichever is smaller.
 Tables preserve column alignment and wrap long cells. When the window is too
 narrow for a table, Verso shows each row as labeled fields instead.
-Links show their destinations, and raw HTML appears as text.
+Links show their labels. Standalone HTTP and HTTPS URLs show only the
+hostname. Press `Tab` to see the selected link’s destination in the footer.
+Search matches the visible text. Code and raw HTML remain literal.
 
 ### Code blocks
 

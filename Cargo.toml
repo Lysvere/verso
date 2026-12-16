@@ -14,3 +14,4 @@ base64="0.21"
 lru="0.12"
 libc="0.2"
 syntect = { version = "5", default-features = false, features = ["default-fancy"] }
+linkify = "0.12.0"

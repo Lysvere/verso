@@ -2,6 +2,9 @@ use crate::{layout::Page, markdown::Block, search::Search};
 use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers};
 #[derive(Default)]
 pub struct App {
+    pub urls: Vec<String>,
+    pub selected: Option<usize>,
+    pub url_offset: usize,
     pub settings: crate::images::Settings,
     pub blocks: Vec<Block>,
     pub page: Page,
@@ -15,7 +18,8 @@ pub struct App {
 }
 impl App {
     pub fn reload(&mut self, source: &str) {
-        self.blocks = crate::markdown::parse(source);
+        self.select(None);
+        (self.blocks, self.urls) = crate::markdown::document(source);
         self.width = 0;
     }
 
@@ -36,10 +40,57 @@ impl App {
                 self.top -= 1;
             }
             self.page = page;
+            let selected = self.selected.take();
+            self.select(selected);
             self.width = w;
             self.search.find(&self.page);
         }
         self.top = self.top.min(self.max());
+    }
+    fn select(&mut self, id: Option<usize>) {
+        use ratatui::style::Modifier;
+        for (key, on) in [(self.selected, false), (id, true)] {
+            if let Some(parts) = key.and_then(|k| self.page.links.get(&k)) {
+                for &(r, c) in parts {
+                    self.page.rows[r].spans[c]
+                        .style
+                        .add_modifier
+                        .set(Modifier::REVERSED, on);
+                }
+            }
+        }
+        if let Some(parts) = id.and_then(|k| self.page.links.get(&k)) {
+            let row = parts[0].0;
+            if row >= self.top + self.height || parts.last().unwrap().0 < self.top {
+                self.top = row.saturating_sub(self.height / 3).min(self.max());
+            }
+        }
+        self.selected = id;
+        self.url_offset = 0;
+    }
+    fn cycle(&mut self, back: bool) {
+        let links = &self.page.links;
+        let target = if back {
+            links
+                .iter()
+                .rev()
+                .find(|&(&i, parts)| {
+                    self.selected
+                        .map_or(parts[0].0 < self.top + self.height, |current| i < current)
+                })
+                .or_else(|| links.last_key_value())
+        } else {
+            links
+                .iter()
+                .find(|&(&i, parts)| {
+                    self.selected
+                        .map_or(parts.last().unwrap().0 >= self.top, |current| i > current)
+                })
+                .or_else(|| links.first_key_value())
+        };
+        if let Some((&id, _)) = target {
+            self.select(Some(id));
+        }
     }
     fn jump(&mut self) {
         if let Some(hit) = self.search.hits.get(self.search.current) {
@@ -58,6 +109,9 @@ impl App {
         }
         if k.modifiers.contains(KeyModifiers::CONTROL) {
             if !self.search.editing && !self.help {
+                if matches!(k.code, Char('u' | 'd')) {
+                    self.select(None)
+                }
                 let half = (self.height / 2).max(1);
                 match k.code {
                     Char('u') => self.top = self.top.saturating_sub(half),
@@ -66,6 +120,29 @@ impl App {
                 }
             }
             return false;
+        }
+        if !self.search.editing && !self.help {
+            match k.code {
+                Tab | BackTab => {
+                    self.cycle(k.code == BackTab || k.modifiers.contains(KeyModifiers::SHIFT));
+                    return false;
+                }
+                Left | Right if self.selected.is_some() => {
+                    use unicode_segmentation::UnicodeSegmentation;
+                    let n = self.urls[self.selected.unwrap()].graphemes(true).count();
+                    self.url_offset = if k.code == Left {
+                        self.url_offset.saturating_sub(1)
+                    } else {
+                        (self.url_offset + 1).min(n.saturating_sub(1))
+                    };
+                    return false;
+                }
+                Esc if self.selected.is_some() => {
+                    self.select(None);
+                    return false;
+                }
+                _ => self.select(None),
+            }
         }
         let s = &mut self.search;
         if s.editing {

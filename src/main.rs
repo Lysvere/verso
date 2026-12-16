@@ -86,9 +86,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut a = app::App {
         name: markdown::clean(&path.file_name().unwrap_or_default().to_string_lossy()),
-        blocks: markdown::parse(&src),
         ..Default::default()
     };
+    a.reload(&src);
     if let Some(w) = &mut watcher {
         w.start(src);
     }

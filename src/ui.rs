@@ -24,6 +24,8 @@ pub fn draw(f: &mut Frame, a: &mut App, renderer: &mut crate::render::Renderer) 
             "g/G          Top/end",
             "/            Search",
             "n/N          Next/previous",
+            "Tab/Shift+Tab Next/previous link",
+            "←/→          Scroll URL",
             "Esc          Clear or close",
             "q            Quit",
         ];
@@ -63,6 +65,16 @@ fn status_bar(f: &mut Frame, a: &App, area: Rect) {
             .bg(Color::Rgb(30, 30, 46))
     };
     f.buffer_mut().set_style(area, style);
+    if let Some(id) = a.selected {
+        use unicode_segmentation::UnicodeSegmentation;
+        let url = &a.urls[id];
+        let start = url
+            .grapheme_indices(true)
+            .nth(a.url_offset)
+            .map_or(0, |(i, _)| i);
+        f.render_widget(&url[start..], area);
+        return;
+    }
     let s = &a.search;
     let searching = s.editing || !s.query.is_empty();
     let mut right = if a.stale {
