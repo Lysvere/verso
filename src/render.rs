@@ -5,6 +5,8 @@ use crate::{
 };
 use ratatui::style::{Color, Modifier};
 use std::io::{self, Write};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 #[derive(Default)]
 pub struct Renderer {
     cache: Cache,
@@ -27,8 +29,8 @@ pub(crate) fn heading_with_color(
     level: u8,
     color: bool,
 ) -> io::Result<()> {
-    let scale = if level == 1 { "s=2" } else { "s=2:n=3:d=4:v=2" };
-    for s in row.spans {
+    let mut spans = row.spans.into_iter().peekable();
+    while let Some(mut s) = spans.next() {
         if s.content.is_empty() {
             continue;
         }
@@ -44,13 +46,42 @@ pub(crate) fn heading_with_color(
         } else {
             ""
         };
-        write!(
-            out,
-            "\x1b[0;1{italic}{colors}m\x1b]66;{scale};{}\x1b\\",
-            s.content
-        )?
+        write!(out, "\x1b[0;1{italic}{colors}m")?;
+        if level == 1 {
+            write!(out, "\x1b]66;s=2;{}\x1b\\", s.content)?;
+        } else {
+            // Search highlighting can split a run into one span per character.
+            while let Some(next) = spans.next_if(|next| next.style == s.style) {
+                s.content.to_mut().push_str(&next.content);
+            }
+            subheading(out, &s.content)?;
+        }
     }
     write!(out, "\x1b[0m")
+}
+fn subheading(out: &mut impl Write, text: &str) -> io::Result<()> {
+    const PREFIX: &str = "\x1b]66;s=2:n=3:d=4:v=2";
+    let mut glyphs = text.grapheme_indices(true).peekable();
+    while let Some(&(start, glyph)) = glyphs.peek() {
+        let mut count = 0;
+        while count < 4
+            && glyphs
+                .next_if(|&(_, g)| g.chars().count() == 1 && g.width() == 1)
+                .is_some()
+        {
+            count += 1;
+        }
+        if count == 0 {
+            glyphs.next();
+            write!(out, "{PREFIX};{glyph}\x1b\\")?;
+        } else {
+            // Kitty scales w by two. Four 1.5× glyphs fit in six cells.
+            let end = glyphs.peek().map_or(text.len(), |&(i, _)| i);
+            let width = count.min(3);
+            write!(out, "{PREFIX}:w={width};{}\x1b\\", &text[start..end])?;
+        }
+    }
+    Ok(())
 }
 impl Renderer {
     pub fn clear(&mut self, out: &mut impl Write) -> io::Result<()> {

@@ -405,6 +405,43 @@ fn inline_code_styles_and_search() {
 }
 
 #[test]
+fn heading_spacing() {
+    use crate::markdown::Row;
+    use ratatui::prelude::*;
+    let render = |row: Row, level| {
+        let mut buf = vec![];
+        crate::render::heading_with_color(&mut buf, row, level, true).unwrap();
+        String::from_utf8(buf).unwrap()
+    };
+    let h1 = render(Row::from("Field notes"), 1);
+    assert!(h1.contains("66;s=2;Field notes\x1b\\"));
+    let h2 = render(Row::from("Evening light"), 2);
+    assert!(h2.contains("66;s=2:n=3:d=4:v=2:w=3;Even\x1b\\"));
+    assert_eq!(h2.matches(":w=3;").count(), 3);
+    assert!(h2.contains(":w=1;t\x1b\\"));
+
+    let styled = render(
+        Row::from(vec![
+            "ab".yellow(),
+            "cd".yellow(),
+            "hi".bg(Color::Yellow),
+            "xyz".italic(),
+            "code".bg(crate::code::BACKGROUND),
+        ]),
+        2,
+    );
+    assert!(styled.contains(":w=3;abcd\x1b\\"));
+    assert!(styled.contains("30;43m\x1b]66;s=2:n=3:d=4:v=2:w=2;hi"));
+    assert!(styled.contains(";3;36m\x1b]66;s=2:n=3:d=4:v=2:w=3;xyz"));
+    assert!(styled.contains("48;5;236m\x1b]66;s=2:n=3:d=4:v=2:w=3;code"));
+    let unicode = render(Row::from("café東京e\u{301}🌄"), 2);
+    assert!(unicode.contains(":w=3;café\x1b\\"));
+    for cluster in ["東", "京", "e\u{301}", "🌄"] {
+        assert!(unicode.contains(&format!(":v=2;{cluster}\x1b\\")));
+    }
+}
+
+#[test]
 fn scaled_inline_code() {
     let mut a = reader("# Run `verso`");
     a.settings.caps.sizing = true;
