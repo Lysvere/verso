@@ -1,5 +1,6 @@
 use crate::app::App;
 use ratatui::prelude::*;
+use unicode_width::UnicodeWidthStr;
 pub fn draw(f: &mut Frame, a: &mut App, renderer: &mut crate::render::Renderer) {
     let r = f.area();
     if r.height < 2 || r.width < 2 {
@@ -49,31 +50,75 @@ pub fn draw(f: &mut Frame, a: &mut App, renderer: &mut crate::render::Renderer) 
             )
         }
     }
+    status_bar(f, a, Rect::new(r.x, r.bottom() - 1, r.width, 1));
+}
+
+fn status_bar(f: &mut Frame, a: &App, area: Rect) {
+    let width = usize::from(area.width);
+    let style = if crossterm::style::Colored::ansi_color_disabled_memoized() {
+        Style::default()
+    } else {
+        Style::default()
+            .fg(Color::Rgb(205, 214, 244))
+            .bg(Color::Rgb(30, 30, 46))
+    };
+    f.buffer_mut().set_style(area, style);
     let s = &a.search;
-    let pct = if a.max() == 0 {
-        100
+    let searching = s.editing || !s.query.is_empty();
+    let mut right = if a.stale {
+        "Reload failed · retrying".to_owned()
+    } else if searching {
+        let current = if s.hits.is_empty() { 0 } else { s.current + 1 };
+        format!("{current}/{}", s.hits.len())
     } else {
-        a.top * 100 / a.max()
+        let pct = if a.max() == 0 {
+            100
+        } else {
+            a.top * 100 / a.max()
+        };
+        let mut progress = format!("{pct}%");
+        let hint = "  │  ? Help";
+        if width >= progress.len() + hint.width() + 4 {
+            progress.push_str(hint);
+        }
+        progress
     };
-    let (left, right) = if s.editing || !s.query.is_empty() {
-        (
-            format!("/{}{}", s.query, if s.editing { "▏" } else { "" }),
-            format!(
-                " {}/{} ",
-                if s.hits.is_empty() { 0 } else { s.current + 1 },
-                s.hits.len()
-            ),
-        )
+    if right.width() < width {
+        right.push(' ');
+    }
+    let split = width.saturating_sub(right.width());
+    f.render_widget(
+        right,
+        Rect::new(area.x + split as u16, area.y, area.width - split as u16, 1),
+    );
+    if split < 3 {
+        return;
+    }
+    let available = split - 2;
+    let mut left = if searching {
+        format!("/{}{}", s.query, if s.editing { "▏" } else { "" })
     } else {
-        (a.name.clone(), format!(" {pct}%  ? help "))
+        a.name.clone()
     };
-    let right = if a.stale {
-        " Reload failed · retrying ".to_owned()
-    } else {
-        right
-    };
-    let right = Line::from(right).dim();
-    let split = r.width.saturating_sub(right.width() as u16);
-    f.render_widget(left.dim(), Rect::new(0, r.height - 1, split, 1));
-    f.render_widget(right, Rect::new(split, r.height - 1, r.width - split, 1))
+    if !searching
+        && !left.is_empty()
+        && available >= left.width() + 7
+        && let Some((_, title)) = a.page.sections.range(..=a.top).next_back()
+    {
+        left.push_str("  ›  ");
+        left.push_str(title);
+    }
+    if left.width() > available {
+        use unicode_segmentation::UnicodeSegmentation;
+        let mut remaining = available - 1;
+        for (index, cluster) in left.grapheme_indices(true) {
+            if cluster.width() > remaining {
+                left.truncate(index);
+                break;
+            }
+            remaining -= cluster.width();
+        }
+        left.push('…');
+    }
+    f.render_widget(left, Rect::new(area.x + 1, area.y, available as u16, 1));
 }

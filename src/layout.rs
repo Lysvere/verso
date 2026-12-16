@@ -12,6 +12,7 @@ pub struct Placement {
 pub struct Page {
     pub tables: crate::table::Index,
     pub code_rows: std::collections::HashSet<usize>,
+    pub sections: std::collections::BTreeMap<usize, String>,
     pub headings: std::collections::HashMap<usize, u8>,
     pub pictures: std::collections::BTreeMap<usize, Vec<Placement>>,
     pub rows: Vec<Row>,
@@ -34,6 +35,12 @@ impl Page {
         let mut p = Self::default();
         for (id, b) in blocks.iter().enumerate() {
             let start = p.rows.len();
+            if let Block::Heading(_, line) = b {
+                let title = line.to_string();
+                if !title.trim().is_empty() {
+                    p.sections.insert(start, title.trim().to_owned());
+                }
+            }
             match b {
                 Block::Heading(level, l)
                     if settings.caps.sizing && width >= 40 && height >= 2 && *level <= 2 =>

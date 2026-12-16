@@ -507,3 +507,43 @@ fn watch_debounces_and_recovers() {
     fs::remove_file(path).unwrap();
     fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn status_bar() {
+    fn bar(a: &mut App, width: u16) -> String {
+        let mut t = Terminal::new(TestBackend::new(width, 5)).unwrap();
+        t.draw(|f| ui::draw(f, a, &mut Default::default())).unwrap();
+        let buf = t.backend().buffer();
+        if !crossterm::style::Colored::ansi_color_disabled_memoized() {
+            for x in 0..width {
+                assert_eq!(buf[(x, 4)].bg, Color::Rgb(30, 30, 46));
+                assert_eq!(buf[(x, 4)].fg, Color::Rgb(205, 214, 244));
+            }
+        }
+        (0..width).map(|x| buf[(x, 4)].symbol()).collect()
+    }
+    let mut a = reader(&format!(
+        "Intro\n\n## Quick **start**\n\n### Details\n\n{}",
+        "body\n\n".repeat(12)
+    ));
+    a.name = "README.md".into();
+    let first = bar(&mut a, 66);
+    assert!(first.starts_with(" README.md  "));
+    assert!(!first.contains('›'));
+    assert!(first.ends_with(" 0%  │  ? Help "));
+    a.top = *a.page.sections.keys().next().unwrap();
+    assert!(bar(&mut a, 66).starts_with(" README.md  ›  Quick start "));
+    a.top = a.max();
+    assert!(bar(&mut a, 50).contains("›  Details"));
+    assert!(!bar(&mut a, 30).contains('›'));
+    assert!(bar(&mut a, 14).ends_with(" 100% "));
+    a.name = "ab界界界界.md".into();
+    assert!(bar(&mut a, 13).starts_with(" ab界 …"));
+    a.search.editing = true;
+    a.search.query = "missing".into();
+    let query = bar(&mut a, 50);
+    assert!(query.starts_with(" /missing▏"));
+    assert!(query.ends_with(" 0/0 "));
+    a.stale = true;
+    assert!(bar(&mut a, 50).ends_with(" Reload failed · retrying "));
+}
