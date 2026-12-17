@@ -25,3 +25,8 @@ patch version and leave existing tags in place.
 If a tag push produces no run, confirm the release is still unpublished,
 then run `gh workflow run release.yml --ref main -f tag=v0.6.0` with the
 intended tag. This uses the workflow on main to build the tagged source.
+
+The v0.6.0 tag predates a test correction for double-width filenames.
+Ratatui resets the continuation cell, so only the leading cell carries
+the glyph style. This tag runs tests with NO_COLOR=1. Later releases
+use the corrected color assertions. The build itself is unchanged.

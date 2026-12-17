@@ -509,6 +509,10 @@ fn status_bar() {
         let buf = t.backend().buffer();
         if !crossterm::style::Colored::ansi_color_disabled_memoized() {
             for x in 0..width {
+                // Ratatui resets the trailing cell of each double-width glyph.
+                if x > 0 && unicode_width::UnicodeWidthStr::width(buf[(x - 1, 4)].symbol()) == 2 {
+                    continue;
+                }
                 assert_eq!(buf[(x, 4)].bg, Color::Rgb(30, 30, 46));
                 assert_eq!(buf[(x, 4)].fg, Color::Rgb(205, 214, 244));
             }
