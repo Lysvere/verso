@@ -5,6 +5,7 @@ use std::{
 };
 #[derive(Default, Clone, Copy, Debug, PartialEq)]
 pub struct Caps {
+    pub background: Option<[u8; 3]>,
     pub sizing: bool,
     pub graphics: bool,
     pub cell: Option<(u32, u32)>,
@@ -17,12 +18,42 @@ pub fn cell() -> Option<(u32, u32)> {
     );
     (pair.0 > 0 && pair.1 > 0).then_some(pair)
 }
+fn rgb(value: &str) -> Option<[u8; 3]> {
+    let mut parts = value.strip_prefix("11;rgb:")?.split('/');
+    let mut result = [0; 3];
+    for channel in &mut result {
+        let part = parts.next()?;
+        if !(1..=4).contains(&part.len()) || !part.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let max = (1u32 << (4 * part.len())) - 1;
+        *channel = ((u32::from_str_radix(part, 16).ok()? * 255 + max / 2) / max) as u8;
+    }
+    parts.next().is_none().then_some(result)
+}
+
 pub fn parse(raw: &str) -> (Caps, Vec<KeyCode>) {
     use KeyCode::*;
     let mut caps = Caps::default();
     let mut keys = vec![];
     let mut rest = raw;
     while !rest.is_empty() {
+        if let Some(r) = rest.strip_prefix("\x1b]") {
+            let Some(i) = r.find(['\x07', '\x1b']) else {
+                break;
+            };
+            let (msg, tail) = r.split_at(i);
+            rest = tail
+                .strip_prefix('\x07')
+                .or_else(|| tail.strip_prefix("\x1b\\"))
+                .unwrap_or(tail);
+            if rest != tail
+                && let Some(bg) = rgb(msg)
+            {
+                caps.background = Some(bg);
+            }
+            continue;
+        }
         if let Some(r) = rest.strip_prefix("\x1b_G") {
             let Some((msg, next)) = r.split_once("\x1b\\") else {
                 break;
@@ -71,7 +102,7 @@ pub fn probe(text: bool, images: bool) -> io::Result<(Caps, Vec<KeyCode>)> {
     if images {
         write!(out, "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\")?
     }
-    write!(out, "\x1b[c")?;
+    write!(out, "\x1b]11;?\x1b\\\x1b[c")?;
     out.flush()?;
     let deadline = Instant::now() + Duration::from_millis(150);
     let mut bytes = vec![];
@@ -91,7 +122,11 @@ pub fn probe(text: bool, images: bool) -> io::Result<(Caps, Vec<KeyCode>)> {
             break;
         }
         bytes.extend_from_slice(&buf[..n]);
-        if bytes.windows(3).any(|s| s == b"\x1b[?") && bytes.contains(&b'c') {
+        if bytes
+            .windows(3)
+            .position(|s| s == b"\x1b[?")
+            .is_some_and(|i| bytes[i + 3..].contains(&b'c'))
+        {
             break;
         }
     }

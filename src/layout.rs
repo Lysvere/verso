@@ -34,6 +34,7 @@ impl Page {
         settings: &crate::images::Settings,
     ) -> Self {
         let mut p = Self::default();
+        let tint = settings.caps.background.map(crate::code::tint);
         for (id, b) in blocks.iter().enumerate() {
             let start = p.rows.len();
             if let Block::Heading(_, line) = b {
@@ -102,7 +103,10 @@ impl Page {
                 Block::Mixed(line, images) => p.wrap_inline(line, width, images, settings),
                 Block::Code { language, lines } => {
                     let pad = if width >= 6 { 2 } else { 0 };
-                    let style = Style::default().bg(crate::code::BACKGROUND).fg(Color::Gray);
+                    let style = match tint {
+                        Some(bg) => Style::default().bg(bg).fg(Color::Reset),
+                        None => Style::default().bg(crate::code::BACKGROUND).fg(Color::Gray),
+                    };
                     if let Some(language) = language {
                         // Reserve a blank searchable line so labels never count as matches.
                         p.offsets.push(p.text.len());
@@ -156,6 +160,13 @@ impl Page {
         }
         for (row, line) in p.rows.iter_mut().enumerate() {
             for (col, span) in line.spans.iter_mut().enumerate() {
+                if let Some(bg) = tint {
+                    if span.style.bg == Some(crate::code::BACKGROUND) {
+                        span.style = span.style.bg(bg).fg(Color::Reset);
+                    } else if p.code_rows.contains(&row) && span.style.fg == Some(Color::Gray) {
+                        span.style.fg = None;
+                    }
+                }
                 if let Some(Color::Rgb(r, g, b)) = span.style.underline_color.take() {
                     let id = u32::from_be_bytes([0, r, g, b]) as usize;
                     p.links.entry(id).or_default().push((row, col));

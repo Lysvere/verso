@@ -6,6 +6,13 @@ use syntect::parsing::{ParseState, ScopeStack, SyntaxSet};
 pub const BACKGROUND: Color = Color::Indexed(236);
 pub const INLINE_TEXT: Color = Color::Rgb(212, 212, 212);
 
+pub fn tint([r, g, b]: [u8; 3]) -> Color {
+    let brightness = 299 * r as u32 + 587 * g as u32 + 114 * b as u32;
+    let target = if brightness < 128_000 { 255u16 } else { 0 };
+    let blend = |c: u8| ((92 * c as u16 + 8 * target + 50) / 100) as u8;
+    Color::Rgb(blend(r), blend(g), blend(b))
+}
+
 static SYNTAX: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_newlines);
 
 fn color(scopes: &ScopeStack) -> Color {

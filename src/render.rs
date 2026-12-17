@@ -34,10 +34,15 @@ pub(crate) fn heading_with_color(
         if s.content.is_empty() {
             continue;
         }
+        let rgb;
         let colors = match (color, s.style.bg) {
             (false, _) => "",
             (true, Some(Color::Yellow)) => ";30;43",
             (true, Some(Color::Cyan)) => ";30;46",
+            (true, Some(Color::Rgb(r, g, b))) => {
+                rgb = format!(";39;48;2;{r};{g};{b}");
+                &rgb
+            }
             (true, Some(crate::code::BACKGROUND)) => ";38;2;212;212;212;48;5;236",
             _ => ";36",
         };

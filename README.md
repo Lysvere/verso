@@ -72,14 +72,18 @@ for example `rust`, `py`, `js`, `sh` or `json`. Unknown languages and
 indented code stay uncolored. A label in the upper-right corner shows the
 lowercase language tag, even for unknown languages. Search skips these labels.
 
+Code blocks and inline code use a subtle tint of your terminal background.
+Restart Verso after changing themes. If the terminal does not report its
+background or you use `--plain`, Verso keeps the default gray code background.
+
 `--plain` keeps syntax highlighting. If your environment sets `NO_COLOR`,
 try `env -u NO_COLOR verso examples/showcase.md` to enable colors for one run.
 
 ## Terminal options
 
-Verso checks for Kitty text sizing and graphics independently at startup.
+Verso checks the terminal background, Kitty text sizing, and graphics at startup.
 Run `verso --diagnostics` to see what your terminal supports, or use
-`verso --plain README.md` to skip both checks.
+`verso --plain README.md` to skip all checks.
 
 | Flag | Effect |
 | --- | --- |

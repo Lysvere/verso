@@ -624,3 +624,68 @@ fn url_footer() {
     a.key(Left.into());
     assert_eq!(footer(&mut a), "https://ex");
 }
+
+#[test]
+fn background_replies_preserve_keys() {
+    for end in ["\x07", "\x1b\\"] {
+        let (caps, keys) =
+            crate::terminal::parse(&format!("j\x1b]11;rgb:c/80/ffff{end}\x1b[?62;cq"));
+        assert_eq!(caps.background, Some([204, 128, 255]));
+        assert_eq!(keys, [Char('j'), Char('q')]);
+    }
+    for bad in ["zz/00/00", "00/00", "0/0/0/0", "00000/0/0"] {
+        let (caps, keys) = crate::terminal::parse(&format!("\x1b]11;rgb:{bad}\x07q"));
+        assert_eq!(caps.background, None);
+        assert_eq!(keys, [Char('q')]);
+    }
+}
+
+#[test]
+fn code_tint_follows_terminal_on_reflow() {
+    use crate::code::tint;
+    assert_eq!(tint([0; 3]), Color::Rgb(20, 20, 20));
+    assert_eq!(tint([255; 3]), Color::Rgb(235, 235, 235));
+    let bg = Color::Rgb(48, 48, 63);
+    assert_eq!(tint([30, 30, 46]), bg);
+    let mut a = reader("# `cmd`\n\nRun `cmd`\n\n```rust\nlet number = 32;\n\n```\n\n    indented");
+    a.settings.caps.background = Some([30, 30, 46]);
+    a.settings.caps.sizing = true;
+    a.resize(60, 20);
+    let mut output = vec![];
+    crate::render::heading_with_color(&mut output, a.page.rows[0].clone(), 1, true).unwrap();
+    assert!(String::from_utf8(output).unwrap().contains("48;2;48;48;63"));
+    assert_eq!(
+        a.page
+            .rows
+            .iter()
+            .flat_map(|row| &row.spans)
+            .filter(|s| s.content == "cmd"
+                && s.style.bg == Some(bg)
+                && s.style.fg == Some(Color::Reset))
+            .count(),
+        2
+    );
+    assert!(
+        a.page
+            .rows
+            .iter()
+            .any(|row| row.to_string().trim() == "rust" && row.style.bg == Some(bg))
+    );
+    for c in "/32".chars() {
+        a.key(Char(c).into());
+    }
+    for width in [60, 10] {
+        a.resize(width, 20);
+        assert!(a.page.code_rows.len() >= 3);
+        for &i in &a.page.code_rows {
+            assert_eq!(a.page.rows[i].style.bg, Some(bg));
+        }
+        assert!(a.page.code_rows.iter().any(|&i| {
+            a.search
+                .highlight(&a.page, i)
+                .spans
+                .iter()
+                .any(|s| s.style.bg == Some(Color::Yellow))
+        }));
+    }
+}
