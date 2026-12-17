@@ -1,0 +1,23 @@
+# Publishing Verso
+
+The first release, v0.6.0, includes terminal-aware code backgrounds and a
+static Linux x86_64 executable. Asset names stay constant so the latest
+download links in the README work across releases.
+
+For each release, update the package version in Cargo.toml, run `cargo check`
+to refresh Cargo.lock, and review the diff. Run `cargo fmt --check` and
+`cargo test --locked`. Commit both files with the release notes here.
+From the tested main commit, substitute the new version in these commands.
+
+```sh
+git push origin main
+git tag -a v0.7.0 -m "Verso v0.7.0"
+git push origin v0.7.0
+```
+
+The Release workflow tests and builds for x86_64-unknown-linux-musl.
+It checks static linking, the tag against the binary version, and the
+SHA-256 checksum before publishing. Watch the run in GitHub Actions,
+then follow the README download steps and check `verso --version`.
+Retry transient failures from Actions. For code fixes, publish a fresh
+patch version and leave existing tags in place.

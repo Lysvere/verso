@@ -8,7 +8,35 @@ table columns. Terminals that support Kitty graphics can also show local images.
 
 ## Quick start
 
-On Linux or macOS, install a recent stable [Rust toolchain](https://rustup.rs/).
+### Prebuilt binary for Linux x86_64
+
+Download the [latest release](https://github.com/Lysvere/verso/releases/latest)
+without installing Rust. Run these commands in a temporary directory.
+
+```sh
+curl -fLO https://github.com/Lysvere/verso/releases/latest/download/verso-linux-x86_64 &&
+curl -fLO https://github.com/Lysvere/verso/releases/latest/download/verso-linux-x86_64.sha256 &&
+sha256sum -c verso-linux-x86_64.sha256 &&
+install -Dm755 verso-linux-x86_64 ~/.local/bin/verso
+```
+
+If needed, add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile
+and restart your shell. Run `verso --version` to check the installation,
+then open a document with `verso README.md` from its directory.
+
+### Build from source on Linux or macOS
+
+Install a recent stable [Rust toolchain](https://rustup.rs/).
+
+```sh
+git clone https://github.com/Lysvere/verso.git
+cd verso
+cargo install --path . --locked
+verso README.md
+```
+
+### Try the sample
+
 From the project directory, open the [sample document](examples/showcase.md)
 without installing Verso:
 
@@ -19,12 +47,7 @@ cargo run --locked -- examples/showcase.md
 Press `/`, type `palette`, and press `Enter` to jump to the **Palette**
 heading. Press `?` for shortcuts or `q` to quit.
 
-To install the `verso` command and read this README:
-
-```sh
-cargo install --path . --locked
-verso README.md
-```
+### Reading files
 
 Verso opens one local UTF-8 file in an interactive terminal. It loads the
 file into memory and never modifies it. By default, Verso reloads saved
