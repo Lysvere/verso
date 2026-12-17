@@ -30,3 +30,8 @@ The v0.6.0 tag predates a test correction for double-width filenames.
 Ratatui resets the continuation cell, so only the leading cell carries
 the glyph style. This tag runs tests with NO_COLOR=1. Later releases
 use the corrected color assertions. The build itself is unchanged.
+
+## v0.6.1
+
+Tables now use a muted grid and bold neutral headers. Separators between
+rows make wrapped descriptions easier to follow.
