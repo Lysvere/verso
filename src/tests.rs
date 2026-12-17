@@ -46,14 +46,16 @@ fn table() {
             .map(ToString::to_string)
             .collect::<Vec<_>>(),
         [
-            "╭──────┬───────╮",
+            "┌──────┬───────┐",
             "│ Name │ Value │",
             "├──────┼───────┤",
             "│ One  │ Two   │",
-            "╰──────┴───────╯"
+            "└──────┴───────┘"
         ]
     );
-    assert_eq!(wide.rows[1].spans[2].style.fg, Some(Color::Cyan));
+    let header = wide.rows[1].spans[2].style;
+    assert_eq!(header.fg, None);
+    assert!(header.add_modifier.contains(ratatui::style::Modifier::BOLD));
     assert_eq!(wide.text, "name\nvalue\none\ntwo\n");
 }
 #[test]
@@ -692,4 +694,37 @@ fn code_tint_follows_terminal_on_reflow() {
                 .any(|s| s.style.bg == Some(Color::Yellow))
         }));
     }
+}
+
+#[test]
+fn table_grid_separates_logical_rows_only() {
+    let page = Page::new(
+        &parse("| Key | Action |\n|---|---|\n| A | alpha beta |\n| B | next |\n| C | last |"),
+        16,
+    );
+    let rows: Vec<_> = page.rows.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        rows,
+        [
+            "┌─────┬────────┐",
+            "│ Key │ Action │",
+            "├─────┼────────┤",
+            "│ A   │ alpha  │",
+            "│     │ beta   │",
+            "├─────┼────────┤",
+            "│ B   │ next   │",
+            "├─────┼────────┤",
+            "│ C   │ last   │",
+            "└─────┴────────┘",
+        ]
+    );
+    for row in &page.rows {
+        assert_eq!(row.spans[0].style.fg, Some(Color::Rgb(69, 69, 80)));
+    }
+    assert_eq!(page.text, "key\naction\na\nalpha beta\nb\nnext\nc\nlast\n");
+    assert_eq!(
+        page.tables.row_for(page.text.find("next").unwrap()),
+        Some(6)
+    );
+    assert!(page.anchors.is_sorted());
 }

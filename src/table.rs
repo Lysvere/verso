@@ -36,7 +36,7 @@ impl Line {
         }
     }
     fn border(&mut self, s: String) {
-        self.row.push_span(s.dim())
+        self.row.push_span(s.fg(Color::Rgb(69, 69, 80)))
     }
     fn emit(self, p: &mut Page, anchor: (usize, usize, usize), offset: usize) {
         let i = p.rows.len();
@@ -189,11 +189,11 @@ pub fn render(p: &mut Page, id: usize, align: &[Alignment], rows: &[Vec<Row>], w
     let Some(sizes) = widths(rows, width) else {
         return stacked(p, id, rows, width);
     };
-    rule(&sizes, '╭', '┬', '╮').emit(p, (id, 0, 0), p.text.len());
+    rule(&sizes, '┌', '┬', '┐').emit(p, (id, 0, 0), p.text.len());
     for (r, row) in rows.iter().enumerate() {
         let offset = p.text.len();
         let style = if r == 0 {
-            Style::default().bold().fg(Color::Cyan)
+            Style::default().bold()
         } else {
             Style::default()
         };
@@ -224,9 +224,9 @@ pub fn render(p: &mut Page, id: usize, align: &[Alignment], rows: &[Vec<Row>], w
             line.border("│".into());
             line.emit(p, (id, r, n + 1), offset)
         }
-        if r == 0 && rows.len() > 1 {
-            rule(&sizes, '├', '┼', '┤').emit(p, (id, 0, height + 1), p.text.len())
+        if r + 1 < rows.len() {
+            rule(&sizes, '├', '┼', '┤').emit(p, (id, r, height + 1), p.text.len())
         }
     }
-    rule(&sizes, '╰', '┴', '╯').emit(p, (id, rows.len(), 0), p.text.len())
+    rule(&sizes, '└', '┴', '┘').emit(p, (id, rows.len(), 0), p.text.len())
 }
