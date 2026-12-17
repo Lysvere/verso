@@ -1,7 +1,15 @@
 name: Release
 on:
   push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to publish
+        required: true
+        type: string
+
+concurrency: release-${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: write
@@ -10,11 +18,15 @@ jobs:
   release:
     runs-on: ubuntu-latest
     env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
       TARGET: x86_64-unknown-linux-musl
       ASSET: verso-linux-x86_64
     steps:
+      - name: Validate version tag
+        run: '[[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
       - uses: actions/checkout@v4
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
       - name: Prepare Rust and musl
         run: |
@@ -32,12 +44,12 @@ jobs:
           cargo build --release --locked --target "$TARGET"
           cp "target/$TARGET/release/verso" "$ASSET"
           file "$ASSET" | grep -E 'statically linked|static-pie linked'
-          test "$(./"$ASSET" --version)" = "verso ${GITHUB_REF_NAME#v}"
+          test "$(./"$ASSET" --version)" = "verso ${RELEASE_TAG#v}"
           sha256sum "$ASSET" > "$ASSET.sha256"
           sha256sum -c "$ASSET.sha256"
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "$ASSET" "$ASSET.sha256" \
-            --verify-tag --title "Verso $GITHUB_REF_NAME" --generate-notes
+          gh release create "$RELEASE_TAG" "$ASSET" "$ASSET.sha256" \
+            --verify-tag --title "Verso $RELEASE_TAG" --generate-notes

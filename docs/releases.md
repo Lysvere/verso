@@ -21,3 +21,7 @@ SHA-256 checksum before publishing. Watch the run in GitHub Actions,
 then follow the README download steps and check `verso --version`.
 Retry transient failures from Actions. For code fixes, publish a fresh
 patch version and leave existing tags in place.
+
+If a tag push produces no run, confirm the release is still unpublished,
+then run `gh workflow run release.yml --ref main -f tag=v0.6.0` with the
+intended tag. This uses the workflow on main to build the tagged source.
