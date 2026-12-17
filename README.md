@@ -65,15 +65,15 @@ Use `verso --no-watch README.md` to keep the original view.
 | One page | `Space` or `PageDown` | `b` or `PageUp` |
 | To the end or start | `G` or `End` | `g` or `Home` |
 
-| Key | Action |
-| --- | --- |
-| `/` | Type a search term, then press `Enter` |
-| `n` / `N` | Jump to the next / previous match, wrapping around |
+| Key                 | Action                                                   |
+| ------------------- | -------------------------------------------------------- |
+| `/`                 | Type a search term, then press `Enter`                   |
+| `n` / `N`           | Jump to the next / previous match, wrapping around       |
 | `Tab` / `Shift+Tab` | Select the next / previous link and show its destination |
-| `←` / `→` | Scroll a selected destination horizontally |
-| `Esc` | Deselect a link, cancel a search or clear highlights |
-| `?` | Show shortcuts |
-| `q` or `Ctrl+C` | Quit (use `Ctrl+C` while typing a search) |
+| `←` / `→`           | Scroll a selected destination horizontally               |
+| `Esc`               | Deselect a link, cancel a search or clear highlights     |
+| `?`                 | Show shortcuts                                           |
+| `q` or `Ctrl+C`     | Quit (use `Ctrl+C` while typing a search)                |
 
 Search ignores case and includes headings, captions, and image alt text.
 A phrase can span lines that Verso wraps to fit the window, but it can't
