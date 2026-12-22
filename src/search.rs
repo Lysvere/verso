@@ -1,5 +1,18 @@
 use crate::{layout::Page, markdown::Row};
 use ratatui::prelude::*;
+use unicode_segmentation::UnicodeSegmentation;
+
+// Keep byte offsets independent of word, span and grapheme boundaries.
+pub(crate) fn fold(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| if c == 'ς' { 'σ' } else { c })
+}
+
+pub(crate) fn folded_len(text: &str) -> usize {
+    fold(text).map(char::len_utf8).sum()
+}
+
 #[derive(Default)]
 pub struct Search {
     pub editing: bool,
@@ -10,7 +23,7 @@ pub struct Search {
 }
 impl Search {
     pub fn find(&mut self, page: &Page) {
-        let q = self.query.to_lowercase();
+        let q = fold(&self.query).collect::<String>();
         self.len = q.len();
         self.hits.clear();
         if !q.is_empty() {
@@ -71,23 +84,30 @@ impl Search {
                 }
                 continue;
             }
-            for c in s.content.chars() {
-                if self.hits.get(k).is_some_and(|h| h + self.len <= pos) {
-                    k += 1
+            let mut run = String::new();
+            let mut style = s.style;
+            for g in s.content.graphemes(true) {
+                while self.hits.get(k).is_some_and(|h| h + self.len <= pos) {
+                    k += 1;
                 }
-                let mut style = s.style;
-                if self.hits.get(k).is_some_and(|h| *h <= pos) {
-                    style = style
+                pos += folded_len(g);
+                let next = if self.hits.get(k).is_some_and(|h| *h < pos) {
+                    let active = self.current >= k && self.hits[self.current] < pos;
+                    s.style
                         .black()
-                        .bg(if k == self.current {
-                            Color::Yellow
-                        } else {
-                            Color::Cyan
-                        })
+                        .bg(if active { Color::Yellow } else { Color::Cyan })
                         .not_reversed()
+                } else {
+                    s.style
+                };
+                if next != style && !run.is_empty() {
+                    row.push_span(Span::styled(std::mem::take(&mut run), style));
                 }
-                row.push_span(Span::styled(c.to_string(), style));
-                pos += c.to_lowercase().map(char::len_utf8).sum::<usize>();
+                style = next;
+                run.push_str(g);
+            }
+            if !run.is_empty() {
+                row.push_span(Span::styled(run, style));
             }
         }
         row

@@ -1,5 +1,6 @@
 use crate::app::App;
 use ratatui::prelude::*;
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 pub fn draw(f: &mut Frame, a: &mut App, renderer: &mut crate::render::Renderer) {
     let r = f.area();
@@ -46,6 +47,7 @@ pub fn draw(f: &mut Frame, a: &mut App, renderer: &mut crate::render::Renderer) 
             } else {
                 i
             };
+            a.page.color_code(&mut a.blocks, source);
             f.render_widget(
                 a.search.highlight(&a.page, source),
                 Rect::new(x, y + (i - a.top) as u16, w, 1),
@@ -65,20 +67,18 @@ fn status_bar(f: &mut Frame, a: &App, area: Rect) {
             .bg(Color::Rgb(30, 30, 46))
     };
     f.buffer_mut().set_style(area, style);
-    if let Some(id) = a.selected {
-        use unicode_segmentation::UnicodeSegmentation;
-        let url = &a.urls[id];
-        let start = url
-            .grapheme_indices(true)
-            .nth(a.url_offset)
-            .map_or(0, |(i, _)| i);
-        f.render_widget(&url[start..], area);
-        return;
-    }
+    let url = a.selected.and_then(|id| a.urls.get(id));
     let s = &a.search;
     let searching = s.editing || !s.query.is_empty();
     let mut right = if a.stale {
-        "Reload failed · retrying".to_owned()
+        match width {
+            0..=12 => "! Reload",
+            13..=27 => "Reload failed",
+            _ => "Reload failed · retrying",
+        }
+        .to_owned()
+    } else if url.is_some() {
+        String::new()
     } else if searching {
         let current = if s.hits.is_empty() { 0 } else { s.current + 1 };
         format!("{current}/{}", s.hits.len())
@@ -95,7 +95,7 @@ fn status_bar(f: &mut Frame, a: &App, area: Rect) {
         }
         progress
     };
-    if right.width() < width {
+    if !right.is_empty() && right.width() < width {
         right.push(' ');
     }
     let split = width.saturating_sub(right.width());
@@ -103,6 +103,15 @@ fn status_bar(f: &mut Frame, a: &App, area: Rect) {
         right,
         Rect::new(area.x + split as u16, area.y, area.width - split as u16, 1),
     );
+    if let Some(url) = url {
+        let start = url
+            .grapheme_indices(true)
+            .nth(a.url_offset)
+            .map_or(0, |(i, _)| i);
+        let space = split.saturating_sub(usize::from(a.stale));
+        f.render_widget(&url[start..], Rect::new(area.x, area.y, space as u16, 1));
+        return;
+    }
     if split < 3 {
         return;
     }
@@ -120,8 +129,23 @@ fn status_bar(f: &mut Frame, a: &App, area: Rect) {
         left.push_str("  ›  ");
         left.push_str(title);
     }
-    if left.width() > available {
-        use unicode_segmentation::UnicodeSegmentation;
+    if s.editing && left.width() > available {
+        let prefix = match available {
+            1 => "",
+            2 => "/",
+            _ => "/…",
+        };
+        let mut remaining = available - prefix.width() - 1;
+        let mut start = s.query.len();
+        for (index, cluster) in s.query.grapheme_indices(true).rev() {
+            let Some(rest) = remaining.checked_sub(cluster.width()) else {
+                break;
+            };
+            remaining = rest;
+            start = index;
+        }
+        left = format!("{prefix}{}▏", &s.query[start..]);
+    } else if left.width() > available {
         let mut remaining = available - 1;
         for (index, cluster) in left.grapheme_indices(true) {
             if cluster.width() > remaining {

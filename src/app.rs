@@ -15,27 +15,78 @@ pub struct App {
     pub stale: bool,
     pub help: bool,
     pub name: String,
+    pub reloaded: bool,
+    pub has_block_images: bool,
 }
 impl App {
     pub fn reload(&mut self, source: &str) {
+        self.reloaded = true;
         self.select(None);
+        // A collapsed pane may keep receiving keys before the next layout.
+        self.page.links.clear();
+        self.settings.failed.clear();
         (self.blocks, self.urls) = crate::markdown::document(source);
+        self.has_block_images = self.blocks.iter().any(|b| matches!(b, Block::Image(..)));
         self.width = 0;
     }
 
     pub fn max(&self) -> usize {
         self.page.rows.len().saturating_sub(self.height)
     }
+    // Capture a short, wrap-independent sample and the active hit within it.
+    fn context(&self) -> Option<(String, Option<usize>)> {
+        let start = *self.page.offsets.get(self.top)?;
+        let end = self
+            .page
+            .offsets
+            .get(self.top + self.height)
+            .copied()
+            .unwrap_or(self.page.text.len());
+        let text: String = self.page.text[start..end].chars().take(256).collect();
+        let hit = self
+            .search
+            .hits
+            .get(self.search.current)
+            .and_then(|hit| hit.checked_sub(start))
+            .filter(|&offset| offset < text.len());
+        (!text.trim().is_empty()).then_some((text, hit))
+    }
     pub fn resize(&mut self, w: usize, h: usize) {
         let changed = self.height != h;
+        let reflow = changed
+            && ((self.settings.caps.graphics && self.has_block_images)
+                || (self.settings.caps.sizing && (self.height < 2) != (h < 2)));
         self.height = h;
-        if changed || self.width != w {
+        if reflow || self.width != w {
             let anchor = self.page.anchors.get(self.top).copied().unwrap_or_default();
+            let context = if self.reloaded { self.context() } else { None };
+            self.reloaded = false;
+            // Release the old rows and search index before allocating the new ones.
+            self.page = Page::default();
             let page = Page::build(&self.blocks, w, h, &self.settings);
             self.top = page
                 .anchors
                 .partition_point(|a| *a <= anchor)
                 .saturating_sub(1);
+            self.search.find(&page);
+            if let Some((context, hit)) = context {
+                // Repeated passages are ambiguous: keep the logical anchor instead.
+                if let Some(pos) = page.text.find(&context)
+                    && page.text.rfind(&context) == Some(pos)
+                {
+                    if page.offsets.get(self.top) != Some(&pos) {
+                        self.top = page
+                            .offsets
+                            .partition_point(|&offset| offset <= pos)
+                            .saturating_sub(1);
+                    }
+                    if let Some(offset) = hit
+                        && let Ok(index) = self.search.hits.binary_search(&(pos + offset))
+                    {
+                        self.search.current = index;
+                    }
+                }
+            }
             if self.top > 0 && page.headings.contains_key(&(self.top - 1)) {
                 self.top -= 1;
             }
@@ -43,12 +94,16 @@ impl App {
             let selected = self.selected.take();
             self.select(selected);
             self.width = w;
-            self.search.find(&self.page);
+        } else if changed && let Some(id) = self.selected {
+            let offset = self.url_offset;
+            self.select(Some(id));
+            self.url_offset = offset;
         }
         self.top = self.top.min(self.max());
     }
     fn select(&mut self, id: Option<usize>) {
         use ratatui::style::Modifier;
+        let id = id.filter(|i| *i < self.urls.len() && self.page.links.contains_key(i));
         for (key, on) in [(self.selected, false), (id, true)] {
             if let Some(parts) = key.and_then(|k| self.page.links.get(&k)) {
                 for &(r, c) in parts {
@@ -129,7 +184,11 @@ impl App {
                 }
                 Left | Right if self.selected.is_some() => {
                     use unicode_segmentation::UnicodeSegmentation;
-                    let n = self.urls[self.selected.unwrap()].graphemes(true).count();
+                    let Some(url) = self.selected.and_then(|i| self.urls.get(i)) else {
+                        self.select(None);
+                        return false;
+                    };
+                    let n = url.graphemes(true).count();
                     self.url_offset = if k.code == Left {
                         self.url_offset.saturating_sub(1)
                     } else {

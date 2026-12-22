@@ -42,13 +42,7 @@ impl Line {
         let i = p.rows.len();
         for (&index, &start) in &self.starts {
             let span = &self.row.spans[index];
-            let end = start
-                + span
-                    .content
-                    .chars()
-                    .flat_map(char::to_lowercase)
-                    .map(char::len_utf8)
-                    .sum::<usize>();
+            let end = start + crate::search::folded_len(&span.content);
             p.tables.ranges.insert(start, (end, i));
         }
         p.tables.spans.insert(i, self.starts);
@@ -129,7 +123,7 @@ fn wrap(text: &mut String, cell: &Row, width: usize, style: Style) -> Vec<Line> 
                 break_before = false;
                 buf.push_str(g);
                 used += n;
-                text.push_str(&g.to_lowercase());
+                text.extend(crate::search::fold(g));
             }
         }
         flush(&mut line, &mut buf, start);

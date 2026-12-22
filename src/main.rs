@@ -11,7 +11,7 @@ mod search;
 mod ui;
 mod watch;
 use crossterm::{
-    event::{self, Event, KeyEventKind},
+    event::{Event, KeyEventKind},
     execute,
     terminal::*,
 };
@@ -100,7 +100,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     enable_raw_mode()?;
     let screen = Screen;
     execute!(io::stdout(), EnterAlternateScreen)?;
-    let (caps, keys) = terminal::probe(sizing, images)?;
+    let mut events = terminal::probe(sizing, images)?;
+    let mut caps = events.caps;
     if diag {
         drop(screen);
         println!(
@@ -124,7 +125,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|p| p.parent().map(ToOwned::to_owned))
         .unwrap_or_default();
     a.settings.caps = caps;
-    let mut pending = keys.into_iter();
     let mut renderer = render::Renderer::default();
     let mut term = ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(io::stdout()))?;
     'draw: loop {
@@ -142,21 +142,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if retry {
             continue;
         }
-        if let Some(k) = pending.next() {
-            let key = match k {
-                event::KeyCode::Char(c @ ('\x03' | '\x04' | '\x15')) => event::KeyEvent::new(
-                    event::KeyCode::Char((c as u8 + 96) as char),
-                    event::KeyModifiers::CONTROL,
-                ),
-                _ => k.into(),
-            };
-            if a.key(key) {
-                break;
-            }
-            continue;
-        }
-        if let Some(w) = &mut watcher {
-            loop {
+        let input = loop {
+            if let Some(w) = &mut watcher {
                 let now = std::time::Instant::now();
                 if now >= w.next {
                     let result = w.check(&path, now);
@@ -175,15 +162,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         continue 'draw;
                     }
                 }
-                if event::poll(w.next.saturating_duration_since(std::time::Instant::now()))? {
-                    break;
-                }
             }
-        }
-        let input = event::read()?;
+            let next = events.next(watcher.as_ref().map(|w| w.next))?;
+            if events.caps != caps {
+                caps = events.caps;
+                a.settings.caps = caps;
+                a.settings.caps.cell = terminal::cell();
+                a.width = 0;
+                continue 'draw;
+            }
+            if let Some(input) = next {
+                break input;
+            }
+        };
         if matches!(input, Event::Resize(..)) {
-            a.settings.caps.cell = terminal::cell();
-            a.width = 0;
+            let cell = terminal::cell();
+            if a.settings.caps.graphics && a.settings.caps.cell != cell {
+                a.settings.caps.cell = cell;
+                a.width = 0;
+            }
         }
         if let Event::Key(k) = input
             && k.kind != KeyEventKind::Release

@@ -12,6 +12,8 @@ pub struct Placement {
 pub struct Page {
     pub links: std::collections::BTreeMap<usize, Vec<(usize, usize)>>,
     pub tables: crate::table::Index,
+    // Display row -> source line and byte offset before search folding.
+    pending_code: std::collections::HashMap<usize, (usize, usize)>,
     pub code_rows: std::collections::HashSet<usize>,
     pub sections: std::collections::BTreeMap<usize, String>,
     pub headings: std::collections::HashMap<usize, u8>,
@@ -101,7 +103,11 @@ impl Page {
                     }
                 }
                 Block::Mixed(line, images) => p.wrap_inline(line, width, images, settings),
-                Block::Code { language, lines } => {
+                Block::Code {
+                    language,
+                    lines,
+                    deferred,
+                } => {
                     let pad = if width >= 6 { 2 } else { 0 };
                     let style = match tint {
                         Some(bg) => Style::default().bg(bg).fg(Color::Reset),
@@ -132,11 +138,16 @@ impl Page {
                             .style(style.dim()),
                         );
                     }
-                    for line in lines {
+                    for (index, line) in lines.iter().enumerate() {
                         let first = p.rows.len();
                         p.wrap(line, width - 2 * pad);
                         p.code_rows.extend(first..p.rows.len());
-                        for row in &mut p.rows[first..] {
+                        let mut byte = 0;
+                        for (n, row) in p.rows[first..].iter_mut().enumerate() {
+                            if deferred.is_some() {
+                                p.pending_code.insert(first + n, (index, byte));
+                                byte += row.spans.iter().map(|s| s.content.len()).sum::<usize>();
+                            }
                             row.style = style;
                             let right = width.saturating_sub(row.width() + pad);
                             row.spans.insert(0, Span::raw(" ".repeat(pad)));
@@ -175,6 +186,34 @@ impl Page {
         }
         p
     }
+    pub fn color_code(&mut self, blocks: &mut [Block], i: usize) {
+        let Some((index, start)) = self.pending_code.remove(&i) else {
+            return;
+        };
+        let Block::Code {
+            deferred: Some(syntax),
+            ..
+        } = &mut blocks[self.anchors[i].0]
+        else {
+            return;
+        };
+        // Slice tokens to the existing wrap boundaries; never change padding or offsets.
+        let row = &mut self.rows[i];
+        let end = start + row.spans[1].content.len();
+        let mut byte = 0;
+        let tinted = row.style.fg == Some(Color::Reset);
+        let spans = syntax.line(index).spans.iter().filter_map(|span| {
+            let left = start.saturating_sub(byte);
+            let right = end.saturating_sub(byte).min(span.content.len());
+            byte += span.content.len();
+            let mut style = span.style;
+            if tinted && style.fg == Some(Color::Gray) {
+                style.fg = None;
+            }
+            (left < right).then(|| Span::styled(span.content[left..right].to_owned(), style))
+        });
+        row.spans.splice(1..2, spans);
+    }
     fn wrap(&mut self, line: &Row, width: usize) {
         self.wrap_inline(line, width, &[], &Default::default())
     }
@@ -198,7 +237,7 @@ impl Page {
                     self.offsets.push(self.text.len());
                     used = 0;
                 }
-                let alt = image.alt.to_lowercase();
+                let alt = crate::search::fold(&image.alt).collect::<String>();
                 let cols = pic.cols;
                 self.pictures
                     .entry(self.rows.len())
@@ -238,7 +277,7 @@ impl Page {
                     }
                     used += n;
                     buf.push_str(g);
-                    self.text.push_str(&g.to_lowercase());
+                    self.text.extend(crate::search::fold(g));
                 }
             }
             row.push_span(Span::styled(buf, s.style));

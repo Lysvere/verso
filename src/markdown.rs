@@ -11,6 +11,7 @@ pub enum Block {
     Code {
         language: Option<String>,
         lines: Vec<Row>,
+        deferred: Option<Box<crate::code::Deferred>>,
     },
     Heading(u8, Row),
     Image(String, String),
@@ -173,11 +174,15 @@ pub fn document(src: &str) -> (Vec<Block>, Vec<String>) {
                                 _ => {}
                             }
                         }
-                        let lines = crate::code::highlight(
+                        let (lines, deferred) = crate::code::Deferred::prepare(
                             language.as_deref().unwrap_or_default(),
-                            &source.replace('\t', "    "),
+                            source.replace('\t', "    "),
                         );
-                        out.push(Block::Code { language, lines });
+                        out.push(Block::Code {
+                            language,
+                            lines,
+                            deferred,
+                        });
                         gap(&mut out);
                     }
                     List(n) => {

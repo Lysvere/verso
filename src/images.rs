@@ -3,14 +3,23 @@ use image::{ImageFormat, ImageReader};
 use lru::LruCache;
 use std::{
     collections::HashSet,
-    io::{self, BufReader, Read, Write},
+    fs::File,
+    io::{self, BufReader, Write},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 const LIMIT: u64 = 32 << 20;
 const BUDGET: usize = 64 << 20;
-fn reader(root: &Path, path: &Path) -> Option<ImageReader<BufReader<impl Read + std::io::Seek>>> {
+#[derive(Clone, Hash, PartialEq, Eq, Debug)]
+struct Stamp(u64, u64, u64, i64, i64);
+
+fn reader(root: &Path, path: &Path) -> Option<(ImageReader<BufReader<File>>, Stamp)> {
     let path = path.canonicalize().ok()?;
-    if !path.starts_with(root) || !path.is_file() || path.metadata().ok()?.len() > LIMIT {
+    if !path.starts_with(root) {
+        return None;
+    }
+    let m = path.metadata().ok()?;
+    if !m.is_file() || m.len() > LIMIT {
         return None;
     }
     let mut r = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
@@ -23,10 +32,14 @@ fn reader(root: &Path, path: &Path) -> Option<ImageReader<BufReader<impl Read + 
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(256 << 20);
     r.limits(limits);
-    Some(r)
+    Some((
+        r,
+        Stamp(m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec()),
+    ))
 }
 #[derive(Clone, Hash, PartialEq, Eq, Debug)]
 pub struct Picture {
+    stamp: Stamp,
     pub path: PathBuf,
     pub width: u32,
     pub height: u32,
@@ -53,7 +66,8 @@ impl Settings {
         if self.failed.contains(&path) {
             return None;
         }
-        let (x, y) = reader(&self.root, &path)?.into_dimensions().ok()?;
+        let (image, stamp) = reader(&self.root, &path)?;
+        let (x, y) = image.into_dimensions().ok()?;
         if x == 0 || y == 0 || x as u64 * y as u64 > 40_000_000 || h < 2 {
             return None;
         }
@@ -64,6 +78,7 @@ impl Settings {
         let width = ((x as f64 * factor) as u32).max(1);
         let height = ((y as f64 * factor) as u32).max(1);
         Some(Picture {
+            stamp,
             path,
             width,
             height,
@@ -103,7 +118,7 @@ impl Cache {
         if let Some(&(id, _)) = self.entries.get(p) {
             return Ok(Some(id));
         }
-        let Some(img) = reader(root, &p.path).and_then(|r| r.decode().ok()) else {
+        let Some(img) = reader(root, &p.path).and_then(|(r, _)| r.decode().ok()) else {
             return Ok(None);
         };
         let data = img

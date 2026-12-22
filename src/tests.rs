@@ -94,6 +94,32 @@ fn large_document() {
 }
 
 #[test]
+fn probe_preserves_navigation_keys_in_order() {
+    let (_, keys) = crate::terminal::parse("\t\x1b[Z\x1b[D\x1b[C\x1bOH\x1bOF\r");
+    assert_eq!(keys, [Tab, BackTab, Left, Right, Home, End, Enter]);
+}
+
+#[test]
+fn fragmented_probe_replies_never_become_keys() {
+    let mut input = crate::terminal::Input::default();
+    let raw = "\t\x1b[?62;c\x1b[1;3Ré\x1b_Gi=31;OK\x1b\\/\x1b]11;rgb:0/0/f\x1b\\q";
+    for byte in raw.bytes() {
+        input.feed(&[byte]);
+    }
+    assert!(input.caps.graphics && input.caps.sizing);
+    assert_eq!(input.caps.background, Some([0, 0, 255]));
+    assert_eq!(input.keys, [Tab, Char('é'), Char('/'), Char('q')]);
+}
+
+#[test]
+fn interrupted_probe_reply_does_not_swallow_ctrl_c() {
+    for prefix in ["\x1b]11;rgb:0/", "\x1b_Gi=31;", "\x1b[1;"] {
+        let (_, keys) = crate::terminal::parse(&format!("{prefix}\x03"));
+        assert_eq!(keys, [Char('\x03')]);
+    }
+}
+
+#[test]
 fn independent_probes() {
     use crate::terminal::parse;
     let (caps, keys) = parse("j\x1b[1;3R\x1b_Gi=31;OK\x1b\\\x1b[?62;c\x1b[B");
@@ -102,6 +128,39 @@ fn independent_probes() {
     assert!(!parse("\x1b_Gi=31;OK").0.graphics);
     assert!(!parse("\x1b[1;1R").0.sizing);
     assert!(!parse("\x1b_Gi=31;OK\x1b\\").0.sizing);
+}
+#[test]
+fn unicode_search_preserves_graphemes_and_groups_runs() {
+    let page = Page::new(&parse("é A 👩‍💻 MARK-end"), 40);
+    let mut search = crate::search::Search::default();
+    for (query, expected) in [("MARK", "MARK"), ("💻", "👩‍💻"), ("́", "é")] {
+        search.query = query.into();
+        search.find(&page);
+        let row = search.highlight(&page, 0);
+        assert_eq!(row.to_string(), page.rows[0].to_string());
+        assert!(row.spans.len() <= 3);
+        let hit = row.spans.iter().find(|s| s.style.bg == Some(Color::Yellow));
+        assert_eq!(hit.unwrap().content, expected);
+    }
+}
+#[test]
+fn unicode_search_matches_sigma_variants_after_expanding_lowercase() {
+    let page = Page::new(&parse("İΟΣ\n\n|Name|\n|---|\n|İος|"), 40);
+    let mut search = crate::search::Search::default();
+    for query in ["ΟΣ", "οσ", "ος"] {
+        search.query = query.into();
+        search.find(&page);
+        assert_eq!(search.hits.len(), 2);
+        let mut matches = Vec::new();
+        for i in 0..page.rows.len() {
+            for span in search.highlight(&page, i).spans {
+                if matches!(span.style.bg, Some(Color::Yellow | Color::Cyan)) {
+                    matches.push(span.content.into_owned());
+                }
+            }
+        }
+        assert_eq!(matches, ["ΟΣ", "ος"]);
+    }
 }
 #[test]
 fn scaled_search() {
@@ -144,6 +203,43 @@ fn graphics_and_caption() {
     r.paint(&mut buf, &mut a).unwrap();
     let s = String::from_utf8(buf).unwrap();
     assert!(s.contains("a=d") && s.contains("y=20,") && !s.contains("a=t"));
+}
+#[test]
+fn reload_refreshes_replaced_image_but_reuses_unchanged_pixels() {
+    let root = std::env::temp_dir().join(format!("verso-image-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let path = root.join("pixel.png");
+    let replacement = root.join("new.png");
+    image::RgbImage::from_pixel(1, 1, image::Rgb([255, 0, 0]))
+        .save(&path)
+        .unwrap();
+    image::RgbImage::from_pixel(1, 1, image::Rgb([0, 0, 255]))
+        .save(&replacement)
+        .unwrap();
+    let mut a = reader("");
+    a.settings.root = root.canonicalize().unwrap();
+    a.settings.caps.graphics = true;
+    a.settings.caps.cell = Some((9, 20));
+    let mut cache = crate::images::Cache::default();
+    let mut upload = |caption: &str| {
+        a.reload(&format!("![{caption}](pixel.png)"));
+        a.resize(80, 20);
+        let mut out = vec![];
+        let picture = &a.page.pictures[&0][0].picture;
+        cache
+            .load(&mut out, &a.settings.root, picture)
+            .unwrap()
+            .unwrap();
+        String::from_utf8(out).unwrap()
+    };
+    let red = upload("first");
+    let unchanged = upload("caption only");
+    std::fs::rename(replacement, path).unwrap();
+    let blue = upload("replacement");
+    std::fs::remove_dir_all(root).unwrap();
+    assert!(red.contains(";/wAA/w=="));
+    assert!(unchanged.is_empty());
+    assert!(blue.contains(";AAD//w=="));
 }
 #[test]
 fn image_fallbacks() {
@@ -194,6 +290,50 @@ fn half_page() {
 }
 
 #[test]
+fn large_fence_colors_visible_rows_without_reflowing_search() {
+    let mut a = reader(&format!(
+        "```rust\n/*\n{}continued */\nlet answer = 12345;\n```",
+        "comment\n".repeat(512)
+    ));
+    let mut t = Terminal::new(TestBackend::new(16, 8)).unwrap();
+    t.draw(|f| ui::draw(f, &mut a, &mut Default::default()))
+        .unwrap();
+    let colored = |i: usize, a: &App, color| {
+        a.page.rows[i]
+            .spans
+            .iter()
+            .any(|s| s.style.fg == Some(color))
+    };
+    assert!(colored(2, &a, Color::DarkGray));
+    assert!(!colored(514, &a, Color::DarkGray));
+    let offsets = a.page.offsets.clone();
+    for c in "/12345".chars() {
+        a.key(Char(c).into());
+    }
+    a.key(Enter.into());
+    t.draw(|f| ui::draw(f, &mut a, &mut Default::default()))
+        .unwrap();
+    assert!(colored(514, &a, Color::DarkGray));
+    assert!(colored(516, &a, Color::Indexed(208)));
+    assert_eq!(a.page.offsets, offsets);
+    assert_eq!(a.search.hits.len(), 1);
+    assert!(a.page.rows.iter().all(|l| l.width() == 16));
+    assert!(
+        a.search
+            .highlight(&a.page, 516)
+            .spans
+            .iter()
+            .any(|s| s.content.contains('3') && s.style.bg == Some(Color::Yellow))
+    );
+    let mut wide = Terminal::new(TestBackend::new(40, 10)).unwrap();
+    wide.draw(|f| ui::draw(f, &mut a, &mut Default::default()))
+        .unwrap();
+    assert!(colored(514, &a, Color::DarkGray));
+    assert!(colored(515, &a, Color::Indexed(208)));
+    assert_eq!(a.search.hits.len(), 1);
+}
+
+#[test]
 fn syntax() {
     for language in ["rs", "js", "sh", "py", "json"] {
         let lines = crate::code::highlight(language, "\"hello\"\n");
@@ -222,7 +362,7 @@ fn syntax() {
             .highlight(&a.page, 3)
             .spans
             .iter()
-            .any(|s| s.content == "3" && s.style.bg == Some(Color::Yellow))
+            .any(|s| s.content == "32" && s.style.bg == Some(Color::Yellow))
     );
     a.resize(8, 10);
     assert_eq!(a.search.hits.len(), 1);
@@ -253,7 +393,7 @@ fn thumbnails() {
     assert!(
         row.spans
             .iter()
-            .any(|s| s.content == "t" && s.style.bg == Some(Color::Yellow))
+            .any(|s| s.content == " tail" && s.style.bg == Some(Color::Yellow))
     );
     assert!(
         row.spans
@@ -393,7 +533,8 @@ fn inline_code_styles_and_search() {
                 .spans
                 .iter()
                 .filter(|s| s.style.bg == Some(Color::Yellow))
-                .count()
+                .map(|s| s.content.len())
+                .sum::<usize>()
         })
         .sum();
     assert_eq!(count, 11);
@@ -449,6 +590,76 @@ fn scaled_inline_code() {
         assert_eq!(output.contains(";36m"), color);
         assert!(output.contains("verso"));
     }
+}
+
+#[test]
+fn height_only_resize_reuses_text_layout() {
+    let mut a = reader(&"text\n\n".repeat(100));
+    a.resize(50, 12);
+    a.top = a.max();
+    let rows = a.page.rows.as_ptr();
+    a.resize(50, 20);
+    assert_eq!(rows, a.page.rows.as_ptr());
+    assert_eq!(a.top, a.max());
+}
+
+#[test]
+fn reload_invalidates_links_before_next_draw() {
+    let mut a = reader("[label](url)");
+    a.resize(40, 10);
+    a.reload("no links");
+    for key in [Tab, BackTab, Right] {
+        a.key(key.into());
+        assert_eq!(a.selected, None);
+    }
+    a.resize(40, 10);
+    assert!(a.page.links.is_empty());
+}
+
+#[test]
+fn reload_keeps_active_match_when_another_is_inserted_above() {
+    let original = (0..40)
+        .map(|n| format!("Part{n:03}\n\n"))
+        .collect::<String>();
+    let mut a = reader(&original);
+    a.resize(40, 6);
+    for c in "/Part".chars() {
+        a.key(Char(c).into());
+    }
+    a.key(Enter.into());
+    for _ in 0..10 {
+        a.key(Char('n').into());
+    }
+    a.reload(&format!("Part added\n\n{original}"));
+    a.resize(40, 6);
+    assert_eq!(a.search.current, 11);
+    assert_eq!(a.page.rows[a.top + 2].to_string(), "Part010");
+}
+
+#[test]
+fn reload_tracks_visible_text_after_insertions_and_deletions() {
+    let original = (0..100)
+        .map(|n| format!("Part{n:03}\n\n"))
+        .collect::<String>();
+    let mut a = reader(&original);
+    a.resize(40, 8);
+    a.top = 97; // blank line preceding Part049
+    for source in [format!("{}{original}", "intro\n\n".repeat(12)), original] {
+        a.reload(&source);
+        a.resize(40, 8);
+        assert_eq!(a.page.rows[a.top + 1].to_string(), "Part049");
+    }
+}
+
+#[test]
+fn reload_keeps_position_when_passage_matches_overlap() {
+    let source = "x".repeat(300);
+    let mut a = reader(&source);
+    a.resize(20, 13);
+    a.top = 1;
+    a.reload(&format!("{source}\n\nmore"));
+    a.resize(20, 13);
+    assert_eq!(a.top, 1);
 }
 
 #[test]
@@ -543,8 +754,18 @@ fn status_bar() {
     let query = bar(&mut a, 50);
     assert!(query.starts_with(" /missing▏"));
     assert!(query.ends_with(" 0/0 "));
+    a.search.query = "abcdefghijklmnopqrstuvwxyz東京".into();
+    let tail = bar(&mut a, 18);
+    assert!(tail.contains("…") && tail.contains("z東 京 ▏"), "{tail}");
     a.stale = true;
     assert!(bar(&mut a, 50).ends_with(" Reload failed · retrying "));
+    let mut a = reader("[test](https://a.test)");
+    a.resize(46, 4);
+    a.key(Tab.into());
+    a.stale = true;
+    let warning = bar(&mut a, 50);
+    assert!(warning.contains("https://a.test") && warning.contains("Reload failed"));
+    assert!(bar(&mut a, 18).contains("Reload failed"));
 }
 
 #[test]
