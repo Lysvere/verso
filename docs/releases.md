@@ -35,3 +35,15 @@ use the corrected color assertions. The build itself is unchanged.
 
 Tables now use a muted grid and bold neutral headers. Separators between
 rows make wrapped descriptions easier to follow.
+
+## v0.6.2
+
+Reloads preserve reading position across edits, refresh replaced images,
+and no longer crash when a link disappears in a collapsed pane. Late
+terminal replies no longer open search. Search preserves accents and joined
+emoji, matches Greek sigma consistently, and keeps the caret visible.
+Reload warnings remain visible during link previews.
+
+Large code blocks open faster by highlighting lines on demand. Resizing
+uses less memory and skips reflow when only the viewport height changes
+and the layout can be reused.
